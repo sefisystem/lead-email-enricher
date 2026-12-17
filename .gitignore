@@ -1,0 +1,34 @@
+# Secrets / local config
+.env
+.env.*
+!.env.example
+*secret*.env
+*.pem
+*.key
+
+# Outputs and logs
+results/
+results-*/
+dryrun-results/
+pilot-results*/
+smoke-results/
+ptr-check/
+*.log
+
+# Lead data / personal data (never commit)
+leads/
+pilot/
+smoke/
+valid-leads-*.csv
+valid-*-list.txt
+guessed-*.csv
+guessed-*.txt
+guessed-*.md
+flagged-*.csv
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/

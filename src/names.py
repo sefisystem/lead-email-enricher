@@ -141,6 +141,11 @@ def parse_person_name(raw: str) -> Tuple[str, str]:
 
     first = normalize_token(tokens[0])
     last = normalize_token(tokens[-1]) if len(tokens) > 1 else ""
+    if len(tokens) > 1 and len(last) == 1:
+        # A trailing single letter ("Nicole G.", "Jose S.") is a last-name
+        # initial, not a surname.  Treat the name as incomplete so we do not
+        # generate surname-based guesses from an initial.
+        last = ""
     return first, last
 
 

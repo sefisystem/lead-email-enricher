@@ -145,6 +145,28 @@ def test_free_provider_email_is_verified_as_is_without_guessing(tmp_path):
     assert lead.domain == "gmail.com"
 
 
+def test_us_isp_mail_is_a_free_provider(tmp_path):
+    path = tmp_path / "leads.csv"
+    write_csv(
+        path,
+        ["owner_name", "email"],
+        [["Jennifer Rolf", "homesweephome@sbcglobal.net"]],
+    )
+    lead = load_leads(str(path))[0]
+    assert lead.email_handling == "provided_free_provider"
+    assert lead.domain == "sbcglobal.net"
+    assert [c["email"] for c in lead.candidates] == ["homesweephome@sbcglobal.net"]
+
+
+def test_initial_only_last_name_does_not_generate_surname_patterns(tmp_path):
+    path = tmp_path / "leads.csv"
+    write_csv(path, ["owner_name", "email"], [["Nicole G.", "info@example.com"]])
+    lead = load_leads(str(path))[0]
+    assert (lead.first_name, lead.last_name) == ("nicole", "")
+    assert lead.email_handling == "provided_discarded"
+    assert [c["email"] for c in lead.candidates] == ["nicole@example.com"]
+
+
 def test_canadian_isp_mail_is_a_free_provider(tmp_path):
     path = tmp_path / "leads.csv"
     write_csv(path, ["owner_name", "email"], [["Kim Clark", "kimaid@bellnet.ca"]])

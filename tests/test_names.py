@@ -70,6 +70,13 @@ def test_surname_ma_is_not_stripped_as_a_degree_suffix():
     assert parse_person_name("John Doe Ma") == ("john", "doe")
 
 
+def test_trailing_initial_is_not_treated_as_a_surname():
+    assert parse_person_name("Nicole G.") == ("nicole", "")
+    assert parse_person_name("Jose S.") == ("jose", "")
+    assert parse_person_name("Jose M. Gomez") == ("jose", "gomez")
+    assert localparts(generate_candidates("Nicole", "", "example.com")) == ["nicole"]
+
+
 def test_empty_name():
     assert parse_person_name("") == ("", "")
     assert generate_candidates("", "Doe", "example.com") == []

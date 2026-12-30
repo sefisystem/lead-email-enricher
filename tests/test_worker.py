@@ -134,6 +134,57 @@ def test_accepted_then_rejected_candidate_is_valid_not_catch_all():
         server.stop()
 
 
+def test_two_accepted_out_of_three_is_valid_not_catch_all():
+    server = FakeSMTPServer(
+        valid_addresses=["john@example.com", "johndoe@example.com"]
+    )
+    try:
+        candidates = [
+            "john@example.com",
+            "johndoe@example.com",
+            "jdoe@example.com",
+        ]
+        code, events = run_worker(server, make_payload(candidates))
+        assert code == 0
+        control = control_event(events)
+        assert control["accepted"] is False
+        assert control["check"] == "rejected"
+        event = lead_event(events)
+        assert event["status"] == "valid"
+        assert event["email"] == "john@example.com"
+        assert server.rcpt_addresses == [
+            "john@example.com",
+            "johndoe@example.com",
+            "jdoe@example.com",
+        ]
+    finally:
+        server.stop()
+
+
+def test_none_of_first_three_accepted_continues_with_remaining_four():
+    server = FakeSMTPServer(valid_addresses=["djohn@example.com"])
+    try:
+        candidates = [
+            "john@example.com",
+            "johndoe@example.com",
+            "jdoe@example.com",
+            "djohn@example.com",
+            "john.doe@example.com",
+            "doejohn@example.com",
+            "doe.john@example.com",
+        ]
+        code, events = run_worker(server, make_payload(candidates))
+        assert code == 0
+        event = lead_event(events)
+        assert event["status"] == "valid"
+        assert event["email"] == "djohn@example.com"
+        assert event["pattern"] == "pattern4"
+        assert event["order"] == 4
+        assert server.rcpt_addresses == candidates[:4]
+    finally:
+        server.stop()
+
+
 def test_fewer_than_three_candidates_skips_catchall_check():
     server = FakeSMTPServer(valid_addresses=["john@example.com"])
     try:

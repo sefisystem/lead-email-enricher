@@ -11,26 +11,86 @@ def localparts(candidates):
     return [c["localpart"] for c in candidates]
 
 
-def test_exact_six_patterns_for_john_doe():
+def test_exact_ten_patterns_for_john_doe():
     candidates = generate_candidates("John", "Doe", "example.com")
     assert localparts(candidates) == [
         "john",
         "jdoe",
         "john.doe",
         "johndoe",
+        "johnd",
         "doe",
+        "j.doe",
+        "john.d",
+        "jd",
         "doejohn",
     ]
-    assert [c["order"] for c in candidates] == [1, 2, 3, 4, 5, 6]
+    assert [c["order"] for c in candidates] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     assert [c["key"] for c in candidates] == [
         "first",
         "flastname",
         "first.last",
         "firstname",
-        "last",
+        "firstl",
+        "lastname",
+        "f.lastname",
+        "first.l",
+        "fl",
         "lastnamefirst",
     ]
     assert all(c["email"].endswith("@example.com") for c in candidates)
+
+
+def test_nickname_is_probed_before_formal_for_each_pattern():
+    candidates = generate_candidates("Michael", "Doe", "example.com")
+    assert localparts(candidates) == [
+        "mike",
+        "michael",
+        "mdoe",
+        "mike.doe",
+        "michael.doe",
+        "mikedoe",
+        "michaeldoe",
+        "miked",
+        "michaeld",
+        "doe",
+        "m.doe",
+        "mike.d",
+        "michael.d",
+        "md",
+        "doemike",
+        "doemichael",
+    ]
+    assert candidates[0]["key"] == "first"
+    assert candidates[1]["key"] == "first"
+    assert candidates[0]["order"] == 1
+    assert candidates[1]["order"] == 1
+
+
+def test_bob_and_chris_are_prioritized():
+    robert = generate_candidates("Robert", "Smith", "example.com")
+    assert localparts(robert)[:8] == [
+        "bob",
+        "robert",
+        "bsmith",
+        "rsmith",
+        "bob.smith",
+        "robert.smith",
+        "bobsmith",
+        "robertsmith",
+    ]
+    chris = generate_candidates("Christopher", "Smith", "example.com")
+    assert localparts(chris)[:6] == [
+        "chris",
+        "christopher",
+        "csmith",
+        "chris.smith",
+        "christopher.smith",
+        "chrissmith",
+    ]
+    # A lead already named Mike still tries the nickname before the formal name.
+    mike = generate_candidates("Mike", "Doe", "example.com")
+    assert localparts(mike)[:2] == ["mike", "michael"]
 
 
 def test_single_name_only_generates_first_pattern():
@@ -44,7 +104,11 @@ def test_names_are_lowercased_and_ascii_normalized():
         "jmuller",
         "jose.muller",
         "josemuller",
+        "josem",
         "muller",
+        "j.muller",
+        "jose.m",
+        "jm",
         "mullerjose",
     ]
 
@@ -78,7 +142,10 @@ def test_trailing_initial_is_not_treated_as_a_surname():
     assert parse_person_name("Nicole G.") == ("nicole", "")
     assert parse_person_name("Jose S.") == ("jose", "")
     assert parse_person_name("Jose M. Gomez") == ("jose", "gomez")
-    assert localparts(generate_candidates("Nicole", "", "example.com")) == ["nicole"]
+    assert localparts(generate_candidates("Nicole", "", "example.com")) == [
+        "nikki",
+        "nicole",
+    ]
 
 
 def test_empty_name():
@@ -87,13 +154,17 @@ def test_empty_name():
 
 
 def test_owner_localpart_matches_all_patterns():
-    # The six probed patterns plus the two legacy supplied-address forms.
+    # The ten probed patterns plus the two legacy supplied-address forms.
     for local in (
         "john",
         "johndoe",
         "jdoe",
         "john.doe",
+        "johnd",
         "doe",
+        "j.doe",
+        "john.d",
+        "jd",
         "doejohn",
         "djohn",
         "doe.john",

@@ -65,7 +65,13 @@ def test_owner_name_wins_over_multi_word_last_name_column(tmp_path):
     lead = load_leads(str(path))[0]
     assert (lead.first_name, lead.last_name) == ("brendan", "fee")
     localparts = [c["localpart"] for c in lead.candidates]
-    assert localparts[:4] == ["brendan", "bfee", "brendan.fee", "brendanfee"]
+    assert localparts[:5] == [
+        "brendan",
+        "bfee",
+        "brendan.fee",
+        "brendanfee",
+        "brendanf",
+    ]
     assert "brendanmichaelfee" not in localparts
 
 
@@ -164,7 +170,10 @@ def test_initial_only_last_name_does_not_generate_surname_patterns(tmp_path):
     lead = load_leads(str(path))[0]
     assert (lead.first_name, lead.last_name) == ("nicole", "")
     assert lead.email_handling == "provided_discarded"
-    assert [c["email"] for c in lead.candidates] == ["nicole@example.com"]
+    assert [c["email"] for c in lead.candidates] == [
+        "nikki@example.com",
+        "nicole@example.com",
+    ]
 
 
 def test_canadian_isp_mail_is_a_free_provider(tmp_path):
@@ -225,7 +234,7 @@ def test_role_inbox_is_discarded_and_patterns_guessed(tmp_path):
     leads = load_leads(str(path))
     for lead in leads:
         assert lead.email_handling == "provided_discarded"
-        assert len(lead.candidates) == 6
+        assert len(lead.candidates) == 10
         assert "info@flye.ai" not in [c["email"] for c in lead.candidates]
     assert leads[0].candidates[0]["email"] == "john@flye.ai"
     assert leads[1].candidates[0]["email"] == "jane@acme.co.uk"
@@ -290,7 +299,7 @@ def test_no_email_still_guesses_from_website(tmp_path):
     write_csv(path, ["owner_name", "website"], [["John Doe", "https://acme.com"]])
     lead = load_leads(str(path))[0]
     assert lead.email_handling == "guessed"
-    assert len(lead.candidates) == 6
+    assert len(lead.candidates) == 10
 
 
 def test_limit_and_domain_filter(tmp_path):

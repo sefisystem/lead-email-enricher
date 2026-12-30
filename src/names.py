@@ -1,4 +1,4 @@
-"""Name normalization and the six candidate-email patterns.
+"""Name normalization and the candidate-email patterns.
 
 Pattern table (the exact order used by the tool):
 
@@ -7,11 +7,17 @@ Pattern table (the exact order used by the tool):
     2  flastname       {first_initial}{last}    jdoe
     3  first.last      {first}.{last}           john.doe
     4  firstname       {first}{last}            johndoe
-    5  last            {last}                   doe
-    6  lastnamefirst   {last}{first}            doejohn
+    5  firstl          {first}{last_initial}    johnd
+    6  lastname        {last}                   doe
+    7  f.lastname      {first_initial}.{last}   j.doe
+    8  first.l         {first}.{last_initial}   john.d
+    9  fl              {first_initial}{last_initial}  jd
+    10 lastnamefirst   {last}{first}            doejohn
 
-Ordered by observed acceptance rate in the collected runs (first 45%,
-flastname 14%, first.last 7%, firstname 3.5%); the two newer forms follow.
+For each pattern, a common nickname for the owner's first name is probed
+before the formal name when one exists (Michael -> mike@ then michael@,
+Robert -> bob@ then robert@, Christopher -> chris@ then christopher@).  The
+formal spelling is kept as a fallback so no existing coverage is lost.
 
 Two earlier patterns (lastfirstname `djohn`, last.first `doe.john`) are no
 longer probed.  They are still recognised as owner-address forms when they
@@ -71,14 +77,18 @@ PATTERNS: Tuple[Tuple[int, str, str, str], ...] = (
     (2, "flastname", "{first_initial}{last}", "First initial + last name"),
     (3, "first.last", "{first}.{last}", "First name + dot + last name"),
     (4, "firstname", "{first}{last}", "First name + last name concatenated"),
-    (5, "last", "{last}", "Last name only"),
-    (6, "lastnamefirst", "{last}{first}", "Last name + first name concatenated"),
+    (5, "firstl", "{first}{last_initial}", "First name + last initial"),
+    (6, "lastname", "{last}", "Last name only"),
+    (7, "f.lastname", "{first_initial}.{last}", "First initial + dot + last name"),
+    (8, "first.l", "{first}.{last_initial}", "First name + dot + last initial"),
+    (9, "fl", "{first_initial}{last_initial}", "First initial + last initial"),
+    (10, "lastnamefirst", "{last}{first}", "Last name + first name concatenated"),
 )
 
 # Recognised when supplied in a lead email, but never generated as guesses.
 LEGACY_OWNER_PATTERNS: Tuple[Tuple[int, str, str, str], ...] = (
-    (7, "lastfirstname", "{last_initial}{first}", "Last initial + first name"),
-    (8, "last.first", "{last}.{first}", "Last name + dot + first name"),
+    (11, "lastfirstname", "{last_initial}{first}", "Last initial + first name"),
+    (12, "last.first", "{last}.{first}", "Last name + dot + first name"),
 )
 
 OWNER_MATCH_PATTERNS = PATTERNS + LEGACY_OWNER_PATTERNS
@@ -228,7 +238,7 @@ _NICKNAME_GROUPS = (
     ("raymond", "ray"),
     ("rebecca", "becky", "becca"),
     ("richard", "rick", "rich", "richie", "ricky", "dick"),
-    ("robert", "rob", "bob", "bobby", "robbie", "bert"),
+    ("robert", "bob", "rob", "bobby", "robbie", "bert"),
     ("ronald", "ron", "ronnie"),
     ("samantha", "sam", "sammy"),
     ("samuel", "sam", "sammy"),
@@ -249,9 +259,50 @@ _NICKNAME_GROUPS = (
 )
 
 _NAME_VARIANTS = {}
+_NAME_GROUP_BY_MEMBER = {}
 for _group in _NICKNAME_GROUPS:
     for _name in _group:
         _NAME_VARIANTS.setdefault(_name, set()).update(_group)
+        _NAME_GROUP_BY_MEMBER[_name] = _group
+
+# Preferred nickname shown before the formal name in guesses.  "John" is
+# already the standard business spelling, so it does not get a nickname-first
+# variant; Robert/William use the most common short forms.
+_PRIMARY_NICKNAME_OVERRIDES = {
+    "john": None,
+    "robert": "bob",
+    "william": "bill",
+}
+
+
+def _primary_nickname(formal: str) -> str:
+    if formal in _PRIMARY_NICKNAME_OVERRIDES:
+        preferred = _PRIMARY_NICKNAME_OVERRIDES[formal]
+    else:
+        group = _NAME_GROUP_BY_MEMBER.get(formal) or (formal,)
+        preferred = group[1] if len(group) > 1 else None
+    if not preferred or preferred == formal:
+        return ""
+    return preferred
+
+
+def first_name_variants_ordered(first: str) -> List[str]:
+    """First-name variants to guess, nickname first then formal fallback."""
+    normalized = normalize_token(first)
+    if not normalized:
+        return []
+    group = _NAME_GROUP_BY_MEMBER.get(normalized)
+    if not group:
+        return [normalized]
+    formal = group[0]
+    if normalized == formal:
+        preferred = _primary_nickname(formal)
+        if preferred:
+            return [preferred, formal]
+        return [formal]
+    # The lead already supplied a nickname (Mike, Bob, Chris, ...): try it
+    # first and keep the formal spelling as the fallback.
+    return [normalized, formal]
 
 
 def first_name_variants(first: str) -> set:
@@ -299,7 +350,7 @@ def localpart_matches_owner(localpart: str, first: str, last: str) -> bool:
     """True when an email local part is one of the owner's own name forms.
 
     Dots, underscores, hyphens and capitalization are ignored, and a trailing
-    number is tolerated (``jdoe77@`` matches ``jdoe``).  Beyond the six
+    number is tolerated (``jdoe77@`` matches ``jdoe``).  Beyond the ten
     guessing patterns (and the two legacy patterns) it also recognises clear
     owner forms such as a surname
     only (``danko@``), first + last initial (``adamc@``), possessive
@@ -331,37 +382,43 @@ def make_provided_candidate(email: str) -> Dict:
 
 
 def generate_candidates(first: str, last: str, domain: str) -> List[Dict]:
-    """Generate the six candidate addresses, in order, without duplicates."""
+    """Generate candidate addresses in order, without duplicates.
+
+    Each pattern is emitted for the nickname variant first (when one exists)
+    and then for the formal first name, e.g. Robert Smith gets bob@, robert@,
+    bsmith@, rsmith@, ...
+    """
     first = normalize_token(first)
     last = normalize_token(last)
     domain = (domain or "").strip().lower()
     if not first or not domain:
         return []
 
-    values = {
-        "first": first,
-        "last": last,
-        "first_initial": first[:1],
-        "last_initial": last[:1] if last else "",
-    }
-
+    variants = first_name_variants_ordered(first)
     candidates: List[Dict] = []
     seen = set()
     for order, key, template, description in PATTERNS:
         if "{last" in template and not last:
             continue
-        localpart = template.format(**values)
-        if not localpart or localpart in seen:
-            continue
-        seen.add(localpart)
-        candidates.append(
-            {
-                "order": order,
-                "key": key,
-                "localpart": localpart,
-                "email": "%s@%s" % (localpart, domain),
-                "template": template,
-                "description": description,
+        for variant in variants:
+            values = {
+                "first": variant,
+                "last": last,
+                "first_initial": variant[:1],
+                "last_initial": last[:1] if last else "",
             }
-        )
+            localpart = template.format(**values)
+            if not localpart or localpart in seen:
+                continue
+            seen.add(localpart)
+            candidates.append(
+                {
+                    "order": order,
+                    "key": key,
+                    "localpart": localpart,
+                    "email": "%s@%s" % (localpart, domain),
+                    "template": template,
+                    "description": description,
+                }
+            )
     return candidates

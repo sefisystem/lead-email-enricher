@@ -8,12 +8,12 @@ candidates and probing them over SMTP from your VPS.
   port 25 egress happens from the VPS IP, not your laptop.
 - Detects catch-all domains from the first three generated name candidates
   **before** testing the rest: all three accepted means catch-all.
-- Tests the six name patterns in order and stops at the first valid
-  address.
+- Tests the ten name patterns in likelihood order, tries a common nickname
+  before the formal first name, and stops at the first valid address.
 - Handles leads that already include an email address: free-provider addresses
   and the owner's own address are verified as supplied without guessing, while
   role/other addresses (info@, sales@, another person's name) are discarded and
-  the six name patterns are generated instead.
+  the ten name patterns are generated instead.
 - Never sends the SMTP `DATA` command, so no email is ever delivered.
 
 ---
@@ -33,7 +33,7 @@ MX lookup (null MX / A-record fallback handled)
 SSH to VPS ──► upload standalone stdlib worker ──► EHLO / MAIL FROM
                                                   │
                                                   ├─ RCPT candidate guesses 1..3 (catch-all?)
-                                                  ├─ RCPT candidate 1..6
+                                                  ├─ RCPT candidate 1..10 (nickname first)
                                                   └─ QUIT
       │
       ▼
@@ -245,17 +245,18 @@ candidate is generated. The result is recorded in `email_handling`:
 |---|---|---|
 | `provided_free_provider` | The supplied address is on a free/webmail provider (Gmail, Outlook/Hotmail, Yahoo, iCloud, Proton, Shaw, Bell, Telus, Rogers, Videotron, Cogeco, Eastlink, SaskTel, etc. — see `FREE_EMAIL_PROVIDERS` in `src/domains.py`) | Only the supplied address. No name guessing on a free provider. |
 | `provided_owner_address` | The supplied address is on a company domain and its local part belongs to the owner | Only the supplied address. No guessing. |
-| `provided_discarded` | The supplied address is a role inbox (`info@`, `hello@`, `sales@`, `office@`, `contact@`, `admin@`, ...), a company alias, another person's name, or any other local part that is not the owner's | The supplied address is dropped. The six name patterns are generated on that email's domain and probed in order. |
-| `guessed` | No usable supplied email (missing email or malformed address) | The six name patterns on the website domain. |
+| `provided_discarded` | The supplied address is a role inbox (`info@`, `hello@`, `sales@`, `office@`, `contact@`, `admin@`, ...), a company alias, another person's name, or any other local part that is not the owner's | The supplied address is dropped. The ten name patterns are generated on that email's domain and probed in order. |
+| `guessed` | No usable supplied email (missing email or malformed address) | The ten name patterns on the website domain. |
 
 The supplied address's domain still wins over the website domain for both
 discarded and name-pattern generation, matching the normal priority rule.
 
-**What counts as the owner's address:** the six probed pattern forms (`john`,
-`johndoe`, `jdoe`, `john.doe`, `doe`, `doejohn`), the two legacy forms still
-recognised when supplied (`djohn`, `doe.john`), plus common
-name-derived forms that are clearly the owner: surname only (`danko@`), first +
-last initial (`adamc@`), last + first initial (`clarkj@`), possessive
+**What counts as the owner's address:** the ten probed pattern forms (`john`,
+`johndoe`, `jdoe`, `john.doe`, `johnd`, `doe`, `j.doe`, `john.d`, `jd`,
+`doejohn`), the two legacy forms still recognised when supplied (`djohn`,
+`doe.john`), plus common name-derived forms that are clearly the owner: surname
+only (`danko@`), first + last initial (`adamc@`), last + first initial
+(`clarkj@`), possessive
 (`lanas@`), generational suffix (`pierresr@`, `johnjr@`), and common nicknames
 (`steve@` for Stephen, `bob@` for Robert, `mike@` for Michael, ...). Case, dots,
 underscores, hyphens and trailing digits are ignored when comparing. A
@@ -302,12 +303,24 @@ Given `John Doe` and `example.com`, candidates are tested in this exact order:
 | 2 | `flastname` | `jdoe@example.com` | First initial + last name |
 | 3 | `first.last` | `john.doe@example.com` | First name + dot + last name |
 | 4 | `firstname` | `johndoe@example.com` | First name + last name concatenated |
-| 5 | `last` | `doe@example.com` | Last name only |
-| 6 | `lastnamefirst` | `doejohn@example.com` | Last name + first name concatenated |
+| 5 | `firstl` | `johnd@example.com` | First name + last initial |
+| 6 | `lastname` | `doe@example.com` | Last name only |
+| 7 | `f.lastname` | `j.doe@example.com` | First initial + dot + last name |
+| 8 | `first.l` | `john.d@example.com` | First name + dot + last initial |
+| 9 | `fl` | `jd@example.com` | First initial + last initial |
+| 10 | `lastnamefirst` | `doejohn@example.com` | Last name + first name concatenated |
 
-The order follows observed hit rates: `first` ≈45% success when probed,
-`flastname` ≈14%, `first.last` ≈7%, `firstname` ≈3.5%; the two newer forms are
-probed last.
+The order follows observed hit rates for the first four patterns (`first` ≈45%
+success when probed, `flastname` ≈14%, `first.last` ≈7%, `firstname` ≈3.5%);
+the newer forms follow.
+
+**Nicknames are prioritized.** Within each pattern, a common nickname for the
+owner's first name is probed before the formal spelling, with the formal name
+kept as a fallback. For example, `Robert Smith` tries `bob@`, `robert@`,
+`bsmith@`, `rsmith@`, `bob.smith@`, `robert.smith@`, ...; `Michael Doe` tries
+`mike@` then `michael@`; `Christopher Doe` tries `chris@` then
+`christopher@`. If the lead already uses the nickname (`Mike Doe`), that
+nickname still comes first with the formal name as fallback.
 
 Two earlier patterns — `lastfirstname` (`djohn@`) and `last.first`
 (`doe.john@`) — are no longer probed. They are still recognised as
@@ -322,7 +335,7 @@ Name handling:
 - Hyphens and apostrophes are removed: `Mary-Jane O'Connor` → `maryjane`,
   `oconnor`.
 - A multi-part surname uses the final token: `John van der Berg` → last `berg`.
-- A single name produces only pattern 1.
+- A single name produces only the first-name pattern (nickname then formal).
 - Duplicate candidates are removed while preserving order.
 
 ---
@@ -435,7 +448,7 @@ Key columns:
 |---|---|
 | `status` | `valid`, `valid_on_catchall`, `catch_all`, `not_found`, `blocked`, `temp_fail`, `timeout`, `no_mx`, `null_mx`, `invalid_lead`, `error`, `dry_run` |
 | `valid_email` | The verified address, when found |
-| `pattern` / `pattern_order` | Which pattern matched (`provided` or one of the six guesses) |
+| `pattern` / `pattern_order` | Which pattern matched (`provided` or one of the ten guesses) |
 | `suggested_email` | Best guess (first pattern) for catch-all leads |
 | `is_catch_all` / `catch_all_check` | Catch-all flag and control result |
 | `mx_host` / `mx_source` | MX host and whether MX, A-record fallback, null MX, or none |
@@ -534,7 +547,7 @@ lead-email-enricher/
 │   ├── leads.py               # CSV/JSONL parsing + header aliases
 │   ├── models.py              # Lead / LeadResult
 │   ├── mx.py                  # MX + null MX + A fallback
-│   ├── names.py               # name parsing + 6 guess patterns
+│   ├── names.py               # name parsing + 10 guess patterns + nicknames
 │   ├── pipeline.py            # grouping, concurrency, state, outputs
 │   ├── smtp_worker.py         # standalone VPS worker (stdlib only)
 │   └── transport.py           # SSH and local transports

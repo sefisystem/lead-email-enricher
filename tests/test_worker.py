@@ -20,7 +20,6 @@ def make_payload(candidates, catch_all=False, **overrides):
         "max_seconds": 60,
         "greylist_retry_seconds": 0,
         "probe_catchall": catch_all,
-        "control_localpart": "xcontrolprobe",
         "leads": [
             {
                 "id": "lead-1",
@@ -50,7 +49,7 @@ def control_event(events):
     return next(event for event in events if event["event"] == "control")
 
 
-def test_catch_all_skips_candidate_probes():
+def test_catch_all_when_first_three_candidates_all_accepted():
     server = FakeSMTPServer(catch_all=True)
     try:
         candidates = [
@@ -60,11 +59,14 @@ def test_catch_all_skips_candidate_probes():
         ]
         code, events = run_worker(server, make_payload(candidates))
         assert code == 0
-        assert control_event(events)["accepted"] is True
+        control = control_event(events)
+        assert control["accepted"] is True
+        assert control["check"] == "accepted"
+        assert [item["email"] for item in control["probes"]] == candidates
         assert lead_event(events)["status"] == "catch_all"
         assert lead_event(events)["suggested_email"] == "john@example.com"
-        # Only the control probe should have been sent.
-        assert server.rcpt_addresses == ["xcontrolprobe@example.com"]
+        # The three candidate guesses are the catch-all check; no random probe.
+        assert server.rcpt_addresses == candidates
         assert server.data_received is False
     finally:
         server.stop()
@@ -88,14 +90,62 @@ def test_finds_first_valid_candidate_and_stops():
         assert event["status"] == "valid"
         assert event["email"] == "jdoe@example.com"
         assert event["pattern"] == "pattern3"
-        # Control + first three candidates, then stop.
+        # First candidate rejection proves not catch-all; candidates 1-3 are
+        # each probed exactly once (probe cache avoids duplicates).
+        control = control_event(events)
+        assert control["accepted"] is False
+        assert control["check"] == "rejected"
+        assert [item["email"] for item in control["probes"]] == ["john@example.com"]
         assert server.rcpt_addresses == [
-            "xcontrolprobe@example.com",
             "john@example.com",
             "johndoe@example.com",
             "jdoe@example.com",
         ]
         assert server.data_received is False
+    finally:
+        server.stop()
+
+
+def test_accepted_then_rejected_candidate_is_valid_not_catch_all():
+    server = FakeSMTPServer(valid_addresses=["john@example.com"])
+    try:
+        candidates = [
+            "john@example.com",
+            "johndoe@example.com",
+            "jdoe@example.com",
+        ]
+        code, events = run_worker(server, make_payload(candidates))
+        assert code == 0
+        control = control_event(events)
+        assert control["accepted"] is False
+        assert control["check"] == "rejected"
+        assert [item["email"] for item in control["probes"]] == [
+            "john@example.com",
+            "johndoe@example.com",
+        ]
+        event = lead_event(events)
+        assert event["status"] == "valid"
+        assert event["email"] == "john@example.com"
+        assert server.rcpt_addresses == [
+            "john@example.com",
+            "johndoe@example.com",
+        ]
+    finally:
+        server.stop()
+
+
+def test_fewer_than_three_candidates_skips_catchall_check():
+    server = FakeSMTPServer(valid_addresses=["john@example.com"])
+    try:
+        code, events = run_worker(server, make_payload(["john@example.com"]))
+        assert code == 0
+        control = control_event(events)
+        assert control["check"] == "not_applicable"
+        assert control["accepted"] is None
+        event = lead_event(events)
+        assert event["status"] == "valid"
+        assert event["email"] == "john@example.com"
+        assert server.rcpt_addresses == ["john@example.com"]
     finally:
         server.stop()
 
@@ -139,30 +189,63 @@ def test_policy_block_is_not_mistaken_for_missing_mailbox():
         server.stop()
 
 
-def test_temp_control_probe_marks_leads_temp_fail_without_candidate_probes():
-    server = FakeSMTPServer(temp_addresses=["xcontrolprobe@example.com"])
+def test_temp_catchall_probe_marks_leads_temp_fail_without_further_probes():
+    server = FakeSMTPServer(temp_addresses=["john@example.com"])
     try:
-        code, events = run_worker(server, make_payload(["john@example.com"]))
+        candidates = [
+            "john@example.com",
+            "johndoe@example.com",
+            "jdoe@example.com",
+        ]
+        code, events = run_worker(server, make_payload(candidates))
         assert code == 0
         event = lead_event(events)
         assert event["status"] == "temp_fail"
         assert "catch-all check inconclusive" in event["error"]
         assert event["suggested_email"] == "john@example.com"
-        # Only the control probe was sent; candidates were not probed.
-        assert server.rcpt_addresses == ["xcontrolprobe@example.com"]
+        # Only the first check candidate was probed.
+        assert server.rcpt_addresses == ["john@example.com"]
     finally:
         server.stop()
 
 
-def test_blocked_control_probe_marks_leads_blocked_without_candidate_probes():
-    server = FakeSMTPServer(policy_addresses=["xcontrolprobe@example.com"])
+def test_blocked_catchall_probe_marks_leads_blocked_without_further_probes():
+    server = FakeSMTPServer(policy_addresses=["john@example.com"])
     try:
-        code, events = run_worker(server, make_payload(["john@example.com"]))
+        candidates = [
+            "john@example.com",
+            "johndoe@example.com",
+            "jdoe@example.com",
+        ]
+        code, events = run_worker(server, make_payload(candidates))
         assert code == 0
         event = lead_event(events)
         assert event["status"] == "blocked"
         assert "catch-all check inconclusive" in event["error"]
-        assert server.rcpt_addresses == ["xcontrolprobe@example.com"]
+        assert server.rcpt_addresses == ["john@example.com"]
+    finally:
+        server.stop()
+
+
+def test_mixed_accepted_and_blocked_catchall_probe_is_inconclusive():
+    server = FakeSMTPServer(
+        valid_addresses=["john@example.com"],
+        policy_addresses=["johndoe@example.com"],
+    )
+    try:
+        candidates = [
+            "john@example.com",
+            "johndoe@example.com",
+            "jdoe@example.com",
+        ]
+        code, events = run_worker(server, make_payload(candidates))
+        assert code == 0
+        control = control_event(events)
+        assert control["accepted"] is None
+        assert control["check"] == "inconclusive"
+        event = lead_event(events)
+        assert event["status"] == "blocked"
+        assert server.rcpt_addresses == ["john@example.com", "johndoe@example.com"]
     finally:
         server.stop()
 
@@ -304,8 +387,9 @@ def test_every_handshake_attempt_is_paced(monkeypatch):
         assert lead_event(events)["status"] == "valid"
     finally:
         server.stop()
-    # Initial connect, control probe, then 3 candidates up to the valid one.
-    assert len(paced) == 5
+    # Initial connect, catch-all check probe on candidate 1 (rejected), then
+    # candidate 2 (rejected) and candidate 3 (valid); candidate 1 is cached.
+    assert len(paced) == 4
 
 
 @pytest.mark.parametrize(

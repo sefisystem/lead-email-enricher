@@ -18,6 +18,7 @@ from .config import Config
 from .leads import load_leads
 from .models import RETRYABLE, SKIP_ON_RESUME, Lead, LeadResult
 from .mx import MXResolver, is_proofpoint_mx
+from .names import generate_candidates
 from .transport import BaseTransport, build_transport
 
 STATUS_ORDER = [
@@ -139,6 +140,34 @@ def _new_result(lead: Lead, status: str, error: str = "", started: float = 0.0) 
     )
 
 
+def catchall_probe_addresses(leads: List[Lead]) -> List[str]:
+    """Return up to three generated candidate addresses for catch-all detection.
+
+    The worker probes these instead of a random control mailbox: if all three
+    are accepted the domain is catch-all; a rejection proves it is not.  Free
+    provider addresses are never guessed.  For supplied owner addresses the
+    name patterns are generated only for this catch-all check; the supplied
+    address itself is still tested separately.
+    """
+    probes: List[str] = []
+    for lead in leads:
+        if lead.email_handling == "provided_free_provider":
+            continue
+        if lead.email_handling == "provided_owner_address":
+            candidates = generate_candidates(lead.first_name, lead.last_name, lead.domain)
+        else:
+            candidates = lead.candidates
+        for candidate in candidates:
+            if candidate.get("key") == "provided":
+                continue
+            email = (candidate.get("email") or "").strip()
+            if email and email not in probes:
+                probes.append(email)
+            if len(probes) >= 3:
+                return probes
+    return probes
+
+
 def process_domain(
     domain: str,
     leads: List[Lead],
@@ -191,6 +220,7 @@ def process_domain(
         "max_seconds": config.max_seconds_per_domain,
         "greylist_retry_seconds": config.greylist_retry_seconds,
         "probe_catchall": config.probe_catchall,
+        "catchall_probes": catchall_probe_addresses(leads),
         "leads": [
             {
                 "id": lead.key,

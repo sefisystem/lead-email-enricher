@@ -6,8 +6,8 @@ candidates and probing them over SMTP from your VPS.
 - Connects to the VPS over SSH.
 - Resolves MX records locally, then runs the SMTP handshakes from the VPS so
   port 25 egress happens from the VPS IP, not your laptop.
-- Detects catch-all domains with a random nonexistent address **before** testing
-  real candidates.
+- Detects catch-all domains from the first three generated name candidates
+  **before** testing the rest: all three accepted means catch-all.
 - Tests seven name patterns in the required order and stops at the first valid
   address.
 - Handles leads that already include an email address: free-provider addresses
@@ -32,7 +32,7 @@ MX lookup (null MX / A-record fallback handled)
       ▼
 SSH to VPS ──► upload standalone stdlib worker ──► EHLO / MAIL FROM
                                                   │
-                                                  ├─ RCPT random address (catch-all?)
+                                                  ├─ RCPT candidate guesses 1..3 (catch-all?)
                                                   ├─ RCPT candidate 1..7
                                                   └─ QUIT
       │
@@ -44,7 +44,7 @@ One SMTP session is used per domain. Multiple leads on the same domain share the
 session, and duplicate candidate addresses are probed once. The worker reconnects
 when a server closes the connection or the per-session RCPT limit is reached.
 
-Every SMTP handshake attempt — the first connection, the catch-all control probe,
+Every SMTP handshake attempt — the first connection, each catch-all check probe,
 and each candidate probe — is spaced by a base delay plus random jitter
 (6 + 0–2 seconds by default, i.e. 6–8 seconds between handshakes).
 
@@ -327,21 +327,28 @@ Name handling:
 
 ## Catch-all logic
 
-For each domain, before any candidate is tested, the worker sends `RCPT TO` for
-a random address that cannot exist, such as `x9f3c1a2b4d5e@domain`:
+There is no random control mailbox. For each domain the worker probes the first
+three generated name-pattern candidates in order:
 
-- **Accepted (2xx)** → the domain is catch-all. It is flagged
+- **All three accepted (2xx)** → the domain is catch-all. It is flagged
   `is_catch_all=True`, `catch_all_check=accepted`, every lead on that domain gets
-  status `catch_all`, and candidates are **not** probed (unless
+  status `catch_all`, and no further candidates are probed (unless
   `--probe-catchall` is set). The first generated pattern is recorded as
   `suggested_email`, but it is explicitly unverified.
-- **Rejected (5xx)** → not catch-all. Candidates are probed normally.
-- **Temporary/unknown (4xx, policy block, timeout)** →
-  `catch_all_check=inconclusive`. Candidates are **not** probed, because a `250`
-  could just be catch-all acceptance. Leads are marked `temp_fail` (4xx) or
-  `blocked` (other failures) with the control reply in `error`, so
-  `--retry-failed` can try them again later. A 4xx control probe is retried once
-  when `--greylist-retry-seconds` is set.
+- **Any one rejected (5xx)** → not catch-all. The check stops immediately and
+  the candidate results are reused from cache while probing the lead normally.
+- **Temporary/unknown (4xx, policy block, timeout)** before a rejection or all
+  three acceptances → `catch_all_check=inconclusive`. Further candidates are
+  **not** probed, because a `250` could just be catch-all acceptance. Leads are
+  marked `temp_fail` (4xx) or `blocked` (other failures) with the check reply in
+  `error`, so `--retry-failed` can try them again later. A 4xx check probe is
+  retried once when `--greylist-retry-seconds` is set.
+- **Fewer than three generated candidates** (supplied-address-only leads,
+  partial names, or free-provider addresses where guessing is forbidden) →
+  `catch_all_check=not_applicable`; the supplied address is probed directly
+  without a catch-all check. For supplied owner addresses on company domains,
+  name-pattern guesses are still generated solely for this check, while the
+  supplied address is tested separately.
 
 ---
 
@@ -384,7 +391,7 @@ python enrich.py leads.csv --out results --session 2/5
 python enrich.py leads.csv --out results --session 5/5
 ```
 
-Every SMTP handshake attempt — the initial connection, the catch-all control
+Every SMTP handshake attempt — the initial connection, each catch-all check
 probe, and each candidate probe — starts at least `--delay-seconds` (default 6)
 after the previous one, plus a random `0..--delay-jitter-seconds` (default 2)
 so gaps range from 6 to 8 seconds. The first attempt of a domain starts
@@ -482,7 +489,7 @@ The suite covers:
 - supplied-email handling: free providers and owner addresses verified as supplied, role/other addresses discarded and patterns generated, extra owner forms and nicknames recognised;
 - MX ordering, null MX, NXDOMAIN, timeout, A-record fallback, caching;
 - SMTP reply classification and multiline replies;
-- catch-all detection before candidate probes;
+- catch-all detection from the first three generated candidates;
 - early stop at the first valid candidate;
 - no `DATA` command ever sent;
 - `MAIL FROM` domain blocks and policy blocks;

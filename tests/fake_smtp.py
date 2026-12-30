@@ -113,9 +113,6 @@ class FakeSMTPServer:
             return b"450 4.2.0 greylisted, try later\r\n"
         if address.lower() in {a.lower() for a in self.policy_addresses}:
             return b"550 5.7.1 blocked by policy\r\n"
-        # A control probe is any localpart that starts with "x".
-        if local.startswith("x"):
-            return b"550 5.1.1 user unknown\r\n"
         return b"550 5.1.1 user unknown\r\n"
 
     # ------------------------------------------------------------------

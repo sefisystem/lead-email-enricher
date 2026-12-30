@@ -36,8 +36,8 @@ Payload
   "max_rcpt_per_session": 40,
   "max_seconds": 1800,
   "greylist_retry_seconds": 0,
-  "control_localpart": "xabc123",          # optional
   "probe_catchall": false,
+  "catchall_probes": ["john@example.com", "johndoe@example.com", "jdoe@example.com"],
   "leads": [
     {"id": "lead-1",
      "candidates": [
@@ -52,8 +52,10 @@ Events
 {"event":"start", ...}
 {"event":"connect", "mx_host": "...", "code": 220, "banner": "..."}
 {"event":"connect_failed", "mx_host": "...", "error": "..."}
-{"event":"control", "probe": "...", "code": 250, "class": "accepted",
- "message": "...", "accepted": true}
+{"event":"control", "mode": "first_three_candidates",
+ "probe": "john@example.com", "probes": [...], "code": 250,
+ "class": "accepted", "message": "...", "accepted": true,
+ "check": "accepted"}
 {"event":"lead", "id": "...", "status": "valid", "email": "...",
  "pattern": "first", "order": 1, "attempts": [...]}
 {"event":"done", "catch_all": true, "rcpt_count": 8, "elapsed": 12.4,
@@ -67,7 +69,6 @@ import argparse
 import json
 import random
 import re
-import secrets
 import socket
 import sys
 import time
@@ -326,6 +327,24 @@ class DomainProber:
         self.max_seconds = float(payload.get("max_seconds", 900))
         self.greylist_retry_seconds = float(payload.get("greylist_retry_seconds", 0))
         self.probe_catchall = bool(payload.get("probe_catchall", False))
+        self.catchall_probes = []
+        if "catchall_probes" in payload:
+            raw_probes = payload.get("catchall_probes") or []
+        else:
+            # Backward-compatible fallback for older payloads: use the first
+            # generated (non-provided) candidate addresses across the leads.
+            raw_probes = []
+            for lead in payload.get("leads") or []:
+                for candidate in lead.get("candidates") or []:
+                    if candidate.get("key") == "provided":
+                        continue
+                    raw_probes.append(candidate.get("email", ""))
+        for email in raw_probes:
+            email = (email or "").strip()
+            if email and email not in self.catchall_probes:
+                self.catchall_probes.append(email)
+            if len(self.catchall_probes) >= 3:
+                break
 
         self.conn = None
         self.mx_index = 0
@@ -367,12 +386,6 @@ class DomainProber:
             if remaining > 0:
                 time.sleep(remaining)
         self.last_handshake_at = time.time()
-
-    def control_address(self):
-        local = self.payload.get("control_localpart")
-        if not local:
-            local = "x" + secrets.token_hex(6)
-        return "%s@%s" % (local, self.domain)
 
     # -- connection --------------------------------------------------------
     def connect(self):
@@ -525,36 +538,90 @@ class DomainProber:
         return result
 
     # -- flow --------------------------------------------------------------
-    def run_control(self):
-        probe = self.control_address()
-        result = self.probe(probe)
-        if result["class"] == "temp" and self.greylist_retry_seconds > 0:
-            time.sleep(self.greylist_retry_seconds)
-            result = self.probe(probe, use_cache=False)
-        cls = result["class"]
-        if cls == "accepted":
+    def run_catch_all_check(self):
+        """Infer catch-all status from the first three generated candidate guesses.
+
+        Instead of probing a random control mailbox, probe up to three real
+        candidate addresses in order:
+
+        * all three accepted (2xx)  -> the domain is catch-all;
+        * any one rejected (5xx)   -> not catch-all (stop early);
+        * no rejection and not all three accepted (4xx / blocked / connection
+          failure) -> inconclusive, keep the leads retryable;
+        * fewer than three generated candidates (e.g. supplied-address-only
+          leads or free-provider addresses) -> not applicable; test the
+          supplied address directly.
+        """
+        probes = []
+        if len(self.catchall_probes) < 3:
+            self.catch_all = None
+            self.catch_all_check = "not_applicable"
+            event = {
+                "event": "control",
+                "mode": "first_three_candidates",
+                "probe": "",
+                "probes": [],
+                "code": None,
+                "class": "not_applicable",
+                "message": "fewer than 3 guessed candidate addresses",
+                "accepted": None,
+                "check": self.catch_all_check,
+            }
+            self.control_event = event
+            self.emit(event)
+            return
+
+        last = None
+        for email in self.catchall_probes:
+            result = self.probe(email)
+            item = {
+                "email": email,
+                "code": result["code"],
+                "class": result["class"],
+                "message": result["message"],
+            }
+            if result["class"] == "temp" and self.greylist_retry_seconds > 0:
+                time.sleep(self.greylist_retry_seconds)
+                result = self.probe(email, use_cache=False)
+                item["retried"] = True
+                item["retry_code"] = result["code"]
+                item["retry_class"] = result["class"]
+                item["retry_message"] = result["message"]
+                item["code"] = result["code"]
+                item["class"] = result["class"]
+                item["message"] = result["message"]
+            probes.append(item)
+            last = item
+            cls = result["class"]
+            if cls == "accepted":
+                continue
+            if cls == "rejected":
+                self.catch_all = False
+                self.catch_all_check = "rejected"
+            else:
+                self.catch_all = None
+                self.catch_all_check = "inconclusive"
+            break
+        else:
             self.catch_all = True
             self.catch_all_check = "accepted"
-        elif cls == "rejected":
-            self.catch_all = False
-            self.catch_all_check = "rejected"
-        else:
-            self.catch_all = None
-            self.catch_all_check = "inconclusive"
 
+        last = last or {"code": None, "class": "unknown", "message": ""}
         event = {
             "event": "control",
-            "probe": probe,
-            "code": result["code"],
-            "class": cls,
-            "message": result["message"],
+            "mode": "first_three_candidates",
+            "probe": self.catchall_probes[0],
+            "probes": probes,
+            "code": last.get("code"),
+            "class": last.get("class"),
+            "message": last.get("message", ""),
             "accepted": self.catch_all,
             "check": self.catch_all_check,
         }
         self.control_event = event
         self.emit(event)
         # Start the candidate probes with a clean transaction.
-        if self.conn is not None:
+        if self.conn is not None and not self.domain_dead:
             self.reset_transaction()
 
     def run_lead(self, lead):
@@ -801,13 +868,13 @@ class DomainProber:
             )
             return 0
 
-        self.run_control()
+        self.run_catch_all_check()
 
-        if self.catch_all is None:
-            # We could not establish whether the domain is catch-all (e.g. the
-            # control probe was greylisted or policy-blocked). Do not probe
-            # candidates: a 250 here could be catch-all acceptance, so keep the
-            # leads retryable instead of claiming a verified address.
+        if self.catch_all_check == "inconclusive":
+            # We could not establish whether the domain is catch-all (e.g. a
+            # check candidate was greylisted or policy-blocked). Do not probe
+            # further candidates: a 250 here could be catch-all acceptance, so
+            # keep the leads retryable instead of claiming a verified address.
             control = self.control_event or {}
             control_class = control.get("class", "")
             status = "temp_fail" if control_class == "temp" else "blocked"

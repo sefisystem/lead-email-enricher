@@ -13,7 +13,6 @@ def make_payload(port, candidates):
         "delay_seconds": 0,
         "max_rcpt_per_session": 20,
         "max_seconds": 60,
-        "control_localpart": "xcontrolprobe",
         "probe_catchall": False,
         "leads": [
             {

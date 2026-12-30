@@ -57,10 +57,9 @@ def test_full_pipeline_with_local_transport_and_fake_smtp(tmp_path, monkeypatch)
     assert row["is_catch_all"] == "False"
     assert row["catch_all_check"] == "rejected"
 
-    # Pattern 1, 2 and 3 were probed; DATA was never sent.
+    # Pattern 1, 2 and 3 were probed; DATA was never sent. No random probe.
     assert server.data_received is False
-    assert server.rcpt_addresses[0].startswith("x")
-    assert server.rcpt_addresses[1:] == [
+    assert server.rcpt_addresses == [
         "john@flye.ai",
         "johnmorad@flye.ai",
         "jmorad@flye.ai",
@@ -126,12 +125,60 @@ def test_full_pipeline_verifies_supplied_addresses_and_guesses_only_when_discard
     assert by_name["Jane Roe"]["pattern"] == "firstname"
     assert by_name["Jane Roe"]["pattern_order"] == "2"
 
-    # Control probes start with a random local part; supplied addresses are
-    # probed exactly once and the discarded role address is never sent.
+    # Free-provider addresses are never guessed; supplied addresses are probed
+    # exactly once; discarded role addresses are never sent; catch-all checks
+    # use generated name guesses instead of a random mailbox.
     probed = server.rcpt_addresses
-    assert probed.count("elysiancleanltd@gmail.com") == 1
-    assert probed.count("maurice.jones@kerridge.ca") == 1
+    assert probed == [
+        "elysiancleanltd@gmail.com",
+        "maurice@kerridge.ca",
+        "maurice.jones@kerridge.ca",
+        "jane@kerridge.ca",
+        "janeroe@kerridge.ca",
+    ]
     assert "info@kerridge.ca" not in probed
-    assert probed.index("maurice.jones@kerridge.ca") < probed.index("jane@kerridge.ca")
-    assert probed.index("jane@kerridge.ca") < probed.index("janeroe@kerridge.ca")
     assert server.data_received is False
+
+
+def test_provided_owner_address_still_detects_catch_all_with_name_guesses(
+    tmp_path, monkeypatch
+):
+    server = FakeSMTPServer(catch_all=True)
+    leads_path = tmp_path / "leads.csv"
+    with leads_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["owner_name", "company_email", "website"])
+        writer.writerow(["Tiffany Miller", "tiffany@moxieelife.com", "https://moxieelife.com"])
+
+    monkeypatch.setattr("src.pipeline.MXResolver", LoopbackMXResolver)
+    config = Config(
+        transport="local",
+        helo_hostname="verifier.example.com",
+        mail_from="probe@example.com",
+        smtp_port=server.port,
+        smtp_timeout=3,
+        port25_check_host="127.0.0.1",
+        port25_check_port=server.port,
+        concurrency=1,
+        delay_seconds=0,
+        out_dir=str(tmp_path / "out"),
+        resume=False,
+    )
+
+    try:
+        summary = run_pipeline(config, str(leads_path))
+    finally:
+        server.stop()
+
+    assert summary["valid"] == 0
+    assert summary["catch_all_leads"] == 1
+    with open(summary["outputs"]["all"], encoding="utf-8-sig", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert rows[0]["status"] == "catch_all"
+    assert rows[0]["is_catch_all"] == "True"
+    assert rows[0]["catch_all_check"] == "accepted"
+    assert server.rcpt_addresses == [
+        "tiffany@moxieelife.com",
+        "tiffanymiller@moxieelife.com",
+        "tmiller@moxieelife.com",
+    ]

@@ -19,7 +19,7 @@ def make_payload(port, candidates):
                 "id": "lead-1",
                 "candidates": [
                     {"order": 1, "key": "first", "email": candidates[0]},
-                    {"order": 3, "key": "flastname", "email": candidates[1]},
+                    {"order": 2, "key": "flastname", "email": candidates[1]},
                 ],
             }
         ],

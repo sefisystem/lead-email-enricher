@@ -65,7 +65,7 @@ def test_owner_name_wins_over_multi_word_last_name_column(tmp_path):
     lead = load_leads(str(path))[0]
     assert (lead.first_name, lead.last_name) == ("brendan", "fee")
     localparts = [c["localpart"] for c in lead.candidates]
-    assert localparts[:3] == ["brendan", "brendanfee", "bfee"]
+    assert localparts[:4] == ["brendan", "bfee", "brendan.fee", "brendanfee"]
     assert "brendanmichaelfee" not in localparts
 
 

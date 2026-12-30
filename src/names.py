@@ -4,11 +4,14 @@ Pattern table (the exact order used by the tool):
 
     #  key             template                 "John Doe" example
     1  first           {first}                  john
-    2  firstname       {first}{last}            johndoe
-    3  flastname       {first_initial}{last}    jdoe
-    4  first.last      {first}.{last}           john.doe
+    2  flastname       {first_initial}{last}    jdoe
+    3  first.last      {first}.{last}           john.doe
+    4  firstname       {first}{last}            johndoe
     5  last            {last}                   doe
     6  lastnamefirst   {last}{first}            doejohn
+
+Ordered by observed acceptance rate in the collected runs (first 45%,
+flastname 14%, first.last 7%, firstname 3.5%); the two newer forms follow.
 
 Two earlier patterns (lastfirstname `djohn`, last.first `doe.john`) are no
 longer probed.  They are still recognised as owner-address forms when they
@@ -65,9 +68,9 @@ SUFFIXES = {
 
 PATTERNS: Tuple[Tuple[int, str, str, str], ...] = (
     (1, "first", "{first}", "First name only"),
-    (2, "firstname", "{first}{last}", "First name + last name concatenated"),
-    (3, "flastname", "{first_initial}{last}", "First initial + last name"),
-    (4, "first.last", "{first}.{last}", "First name + dot + last name"),
+    (2, "flastname", "{first_initial}{last}", "First initial + last name"),
+    (3, "first.last", "{first}.{last}", "First name + dot + last name"),
+    (4, "firstname", "{first}{last}", "First name + last name concatenated"),
     (5, "last", "{last}", "Last name only"),
     (6, "lastnamefirst", "{last}{first}", "Last name + first name concatenated"),
 )

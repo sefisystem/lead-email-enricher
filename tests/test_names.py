@@ -15,18 +15,18 @@ def test_exact_six_patterns_for_john_doe():
     candidates = generate_candidates("John", "Doe", "example.com")
     assert localparts(candidates) == [
         "john",
-        "johndoe",
         "jdoe",
         "john.doe",
+        "johndoe",
         "doe",
         "doejohn",
     ]
     assert [c["order"] for c in candidates] == [1, 2, 3, 4, 5, 6]
     assert [c["key"] for c in candidates] == [
         "first",
-        "firstname",
         "flastname",
         "first.last",
+        "firstname",
         "last",
         "lastnamefirst",
     ]
@@ -39,8 +39,14 @@ def test_single_name_only_generates_first_pattern():
 
 def test_names_are_lowercased_and_ascii_normalized():
     candidates = generate_candidates("José", "Müller", "example.com")
-    assert candidates[0]["localpart"] == "jose"
-    assert candidates[1]["localpart"] == "josemuller"
+    assert localparts(candidates) == [
+        "jose",
+        "jmuller",
+        "jose.muller",
+        "josemuller",
+        "muller",
+        "mullerjose",
+    ]
 
 
 def test_hyphen_and_apostrophe_are_removed():

@@ -299,11 +299,15 @@ Given `John Doe` and `example.com`, candidates are tested in this exact order:
 | # | Pattern | Example | Description |
 |---|---|---|---|
 | 1 | `first` | `john@example.com` | First name only |
-| 2 | `firstname` | `johndoe@example.com` | First name + last name concatenated |
-| 3 | `flastname` | `jdoe@example.com` | First initial + last name |
-| 4 | `first.last` | `john.doe@example.com` | First name + dot + last name |
+| 2 | `flastname` | `jdoe@example.com` | First initial + last name |
+| 3 | `first.last` | `john.doe@example.com` | First name + dot + last name |
+| 4 | `firstname` | `johndoe@example.com` | First name + last name concatenated |
 | 5 | `last` | `doe@example.com` | Last name only |
 | 6 | `lastnamefirst` | `doejohn@example.com` | Last name + first name concatenated |
+
+The order follows observed hit rates: `first` ≈45% success when probed,
+`flastname` ≈14%, `first.last` ≈7%, `firstname` ≈3.5%; the two newer forms are
+probed last.
 
 Two earlier patterns — `lastfirstname` (`djohn@`) and `last.first`
 (`doe.john@`) — are no longer probed. They are still recognised as

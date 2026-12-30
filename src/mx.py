@@ -18,6 +18,22 @@ class MXResult:
     error: str = ""
 
 
+# Hostnames used by Proofpoint's hosted mail gateways (enterprise and Essentials).
+PROOFPOINT_MX_SUFFIXES = ("pphosted.com", "ppe-hosted.com")
+
+
+def is_proofpoint_mx(hosts: List[str]) -> bool:
+    """Return True when any MX host belongs to a Proofpoint gateway."""
+    for host in hosts or []:
+        name = (host or "").strip().lower().rstrip(".")
+        if not name:
+            continue
+        for suffix in PROOFPOINT_MX_SUFFIXES:
+            if name == suffix or name.endswith("." + suffix):
+                return True
+    return False
+
+
 class MXResolver:
     def __init__(self, timeout: float = 5.0, max_hosts: int = 2):
         self.timeout = timeout

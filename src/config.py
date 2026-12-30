@@ -96,6 +96,7 @@ class Config:
     port25_check_port: int = 25
     max_mx_hosts: int = 2
     mx_timeout: float = 5.0
+    park_proofpoint: bool = False
 
     # Sessions: process only slice K of N of the ordered domain list per run
     session_index: Optional[int] = None
@@ -183,6 +184,9 @@ class Config:
         )
         cfg.max_mx_hosts = _env_int("ENRICH_MAX_MX_HOSTS", cfg.max_mx_hosts)
         cfg.mx_timeout = _env_float("ENRICH_MX_TIMEOUT", cfg.mx_timeout)
+        cfg.park_proofpoint = _env_bool(
+            "ENRICH_PARK_PROOFPOINT", cfg.park_proofpoint
+        )
         session_env = (os.environ.get("ENRICH_SESSION") or "").strip()
         if session_env:
             cfg.session_index, cfg.session_count = parse_session_spec(session_env)
@@ -315,4 +319,5 @@ class Config:
             ),
             "probe_catchall": self.probe_catchall,
             "max_mx_hosts": self.max_mx_hosts,
+            "park_proofpoint": self.park_proofpoint,
         }

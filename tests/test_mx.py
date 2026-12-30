@@ -1,7 +1,7 @@
 import dns.exception
 import dns.resolver
 
-from src.mx import MXResolver
+from src.mx import MXResolver, is_proofpoint_mx
 
 
 class FakeMX:
@@ -67,6 +67,15 @@ def test_dns_timeout(monkeypatch):
     result = MXResolver().resolve("example.com")
     assert result.source == "error"
     assert "timed out" in result.error.lower()
+
+
+def test_proofpoint_mx_detection():
+    assert is_proofpoint_mx(["mx1-us1.ppe-hosted.com"]) is True
+    assert is_proofpoint_mx(["mxa-0037d001.gslb.pphosted.com"]) is True
+    assert is_proofpoint_mx(["mail.example.com", "mx0a-001b2d01.pphosted.com"]) is True
+    assert is_proofpoint_mx(["mx.example.com"]) is False
+    assert is_proofpoint_mx(["pphosted.com.evil.example"]) is False
+    assert is_proofpoint_mx([]) is False
 
 
 def test_results_are_cached(monkeypatch):

@@ -205,6 +205,43 @@ def test_pipeline_outputs_valid_catchall_and_unverified(tmp_path, monkeypatch):
     assert len(state["results"]) == 3
 
 
+def test_proofpoint_domains_are_parked_without_probing(tmp_path, monkeypatch):
+    leads_path = tmp_path / "leads.csv"
+    with leads_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["owner_name", "website"])
+        writer.writerows(
+            [
+                ["John Doe", "https://a.com"],
+                ["Pat Parked", "https://parked.com"],
+            ]
+        )
+
+    class ParkResolver(FakeMXResolver):
+        def resolve(self, domain):
+            if domain == "parked.com":
+                return MXResult(
+                    domain=domain,
+                    hosts=["mx1-us1.ppe-hosted.com"],
+                    source="mx",
+                )
+            return super().resolve(domain)
+
+    transport = FakeTransport()
+    monkeypatch.setattr("src.pipeline.MXResolver", ParkResolver)
+    monkeypatch.setattr("src.pipeline.build_transport", lambda config: transport)
+
+    config = make_config(tmp_path)
+    config.park_proofpoint = True
+    summary = run_pipeline(config, str(leads_path))
+
+    assert transport.calls == ["a.com"]
+    rows = {row["owner_name"]: row for row in read_csv_rows(summary["outputs"]["all"])}
+    assert rows["Pat Parked"]["status"] == "blocked"
+    assert "parked" in rows["Pat Parked"]["error"].lower()
+    assert rows["Pat Parked"]["mx_host"] == "mx1-us1.ppe-hosted.com"
+
+
 def test_resume_skips_completed_leads(tmp_path, monkeypatch):
     leads_path = tmp_path / "leads.csv"
     write_leads(leads_path)

@@ -86,6 +86,13 @@ def test_env_session_sets_slice(monkeypatch):
     assert config.public_dict()["session"] == "2/5"
 
 
+def test_env_park_proofpoint(monkeypatch):
+    monkeypatch.setenv("ENRICH_PARK_PROOFPOINT", "1")
+    config = Config.from_env()
+    assert config.park_proofpoint is True
+    assert config.public_dict()["park_proofpoint"] is True
+
+
 def test_validate_rejects_partial_session():
     config = Config(
         transport="local",

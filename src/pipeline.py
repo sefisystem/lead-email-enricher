@@ -17,7 +17,7 @@ from typing import Dict, Iterable, List, Optional, Tuple
 from .config import Config
 from .leads import load_leads
 from .models import RETRYABLE, SKIP_ON_RESUME, Lead, LeadResult
-from .mx import MXResolver
+from .mx import MXResolver, is_proofpoint_mx
 from .transport import BaseTransport, build_transport
 
 STATUS_ORDER = [
@@ -159,6 +159,21 @@ def process_domain(
             status = "error"
         for lead in leads:
             result = _new_result(lead, status, mx.error, started)
+            result.mx_source = mx.source
+            results[lead.key] = result
+        return results, None
+
+    if config.park_proofpoint and is_proofpoint_mx(mx.hosts):
+        # Proofpoint Dynamic Reputation blocks this sending IP before evaluating
+        # the recipient. Park the domain without probing; rerun it later from a
+        # clean IP with ENRICH_PARK_PROOFPOINT=0.
+        message = (
+            "parked: Proofpoint gateway %s (IP reputation block; "
+            "rerun from a clean IP)" % mx.hosts[0]
+        )
+        for lead in leads:
+            result = _new_result(lead, "blocked", message, started)
+            result.mx_host = mx.hosts[0]
             result.mx_source = mx.source
             results[lead.key] = result
         return results, None

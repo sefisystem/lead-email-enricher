@@ -11,28 +11,25 @@ def localparts(candidates):
     return [c["localpart"] for c in candidates]
 
 
-def test_exact_seven_patterns_for_john_doe():
+def test_exact_four_patterns_for_john_doe():
     candidates = generate_candidates("John", "Doe", "example.com")
     assert localparts(candidates) == [
         "john",
         "johndoe",
         "jdoe",
-        "djohn",
         "john.doe",
-        "doejohn",
-        "doe.john",
     ]
-    assert [c["order"] for c in candidates] == [1, 2, 3, 4, 5, 6, 7]
+    assert [c["order"] for c in candidates] == [1, 2, 3, 4]
     assert [c["key"] for c in candidates] == [
         "first",
         "firstname",
         "flastname",
-        "lastfirstname",
         "first.last",
-        "lastfirst",
-        "last.first",
     ]
     assert all(c["email"].endswith("@example.com") for c in candidates)
+    assert localparts(candidates) == localparts(
+        generate_candidates("John", "Doe", "example.com")
+    )[:4]
 
 
 def test_single_name_only_generates_first_pattern():
@@ -83,6 +80,7 @@ def test_empty_name():
 
 
 def test_owner_localpart_matches_all_patterns():
+    # The four probed patterns plus the three legacy supplied-address forms.
     for local in (
         "john",
         "johndoe",

@@ -225,7 +225,7 @@ def test_role_inbox_is_discarded_and_patterns_guessed(tmp_path):
     leads = load_leads(str(path))
     for lead in leads:
         assert lead.email_handling == "provided_discarded"
-        assert len(lead.candidates) == 7
+        assert len(lead.candidates) == 4
         assert "info@flye.ai" not in [c["email"] for c in lead.candidates]
     assert leads[0].candidates[0]["email"] == "john@flye.ai"
     assert leads[1].candidates[0]["email"] == "jane@acme.co.uk"
@@ -290,7 +290,7 @@ def test_no_email_still_guesses_from_website(tmp_path):
     write_csv(path, ["owner_name", "website"], [["John Doe", "https://acme.com"]])
     lead = load_leads(str(path))[0]
     assert lead.email_handling == "guessed"
-    assert len(lead.candidates) == 7
+    assert len(lead.candidates) == 4
 
 
 def test_limit_and_domain_filter(tmp_path):

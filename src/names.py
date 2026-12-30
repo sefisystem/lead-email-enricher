@@ -1,4 +1,4 @@
-"""Name normalization and the seven candidate-email patterns.
+"""Name normalization and the four candidate-email patterns.
 
 Pattern table (the exact order used by the tool):
 
@@ -6,16 +6,13 @@ Pattern table (the exact order used by the tool):
     1  first           {first}                  john
     2  firstname       {first}{last}            johndoe
     3  flastname       {first_initial}{last}    jdoe
-    4  lastfirstname   {last_initial}{first}    djohn
-    5  first.last      {first}.{last}           john.doe
-    6  lastfirst       {last}{first}            doejohn
-    7  last.first      {last}.{first}           doe.john
+    4  first.last      {first}.{last}           john.doe
 
-Note on pattern 4: the label in the specification is "lastfirstname" and its
-description says "Last name + first name", but its example is `djohn`, which is
-last initial + first name.  Pattern 6 already covers full last + first
-(`doejohn`), so this tool follows the example for pattern 4.  That keeps all
-seven patterns distinct and covers both forms.
+Three earlier patterns (lastfirstname `djohn`, lastfirst `doejohn`, last.first
+`doe.john`) had zero verified finds across the collected lead data and are no
+longer probed.  They are still recognised as owner-address forms when they
+appear in a supplied email address, so such addresses are verified as supplied
+rather than discarded.
 """
 
 from __future__ import annotations
@@ -69,11 +66,17 @@ PATTERNS: Tuple[Tuple[int, str, str, str], ...] = (
     (1, "first", "{first}", "First name only"),
     (2, "firstname", "{first}{last}", "First name + last name concatenated"),
     (3, "flastname", "{first_initial}{last}", "First initial + last name"),
-    (4, "lastfirstname", "{last_initial}{first}", "Last initial + first name"),
-    (5, "first.last", "{first}.{last}", "First name + dot + last name"),
+    (4, "first.last", "{first}.{last}", "First name + dot + last name"),
+)
+
+# Recognised when supplied in a lead email, but never generated as guesses.
+LEGACY_OWNER_PATTERNS: Tuple[Tuple[int, str, str, str], ...] = (
+    (5, "lastfirstname", "{last_initial}{first}", "Last initial + first name"),
     (6, "lastfirst", "{last}{first}", "Last name + first name (no dot)"),
     (7, "last.first", "{last}.{first}", "Last name + dot + first name"),
 )
+
+OWNER_MATCH_PATTERNS = PATTERNS + LEGACY_OWNER_PATTERNS
 
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 
@@ -151,9 +154,8 @@ def parse_person_name(raw: str) -> Tuple[str, str]:
 
 _TRAILING_DIGITS = re.compile(r"\d+$")
 
-# Name-derived mailboxes the owner may already have that are outside the seven
-# guessing patterns.  These are only used to recognise an address supplied in
-# the input file, never to generate guesses.
+# Name-derived mailboxes the owner may already have.  These are only used to
+# recognise an address supplied in the input file, never to generate guesses.
 _GENERATIONAL_SUFFIXES = ("sr", "jr")
 
 
@@ -263,10 +265,18 @@ def owner_address_localparts(first: str, last: str) -> set:
         return set()
     localparts = set()
     for variant in first_variants:
-        localparts.update(
-            _strip_digits(normalize_token(candidate["localpart"]))
-            for candidate in generate_candidates(variant, last, "example.invalid")
-        )
+        values = {
+            "first": variant,
+            "last": last,
+            "first_initial": variant[:1],
+            "last_initial": last[:1] if last else "",
+        }
+        for _, _, template, _ in OWNER_MATCH_PATTERNS:
+            if "{last" in template and not last:
+                continue
+            local = template.format(**values)
+            if local:
+                localparts.add(_strip_digits(normalize_token(local)))
         # Possessive / "Lana's" style and generational ("pierresr@") forms.
         localparts.add(variant + "s")
         for suffix in _GENERATIONAL_SUFFIXES:
@@ -284,8 +294,9 @@ def localpart_matches_owner(localpart: str, first: str, last: str) -> bool:
     """True when an email local part is one of the owner's own name forms.
 
     Dots, underscores, hyphens and capitalization are ignored, and a trailing
-    number is tolerated (``jdoe77@`` matches ``jdoe``).  Beyond the seven
-    guessing patterns it also recognises clear owner forms such as a surname
+    number is tolerated (``jdoe77@`` matches ``jdoe``).  Beyond the four
+    guessing patterns (and the three legacy patterns) it also recognises clear
+    owner forms such as a surname
     only (``danko@``), first + last initial (``adamc@``), possessive
     (``lanas@``), generational suffix (``pierresr@``) and common given-name
     nicknames (``steve@`` for Stephen).  Role words such as ``info``,
@@ -315,7 +326,7 @@ def make_provided_candidate(email: str) -> Dict:
 
 
 def generate_candidates(first: str, last: str, domain: str) -> List[Dict]:
-    """Generate the seven candidate addresses, in order, without duplicates."""
+    """Generate the four candidate addresses, in order, without duplicates."""
     first = normalize_token(first)
     last = normalize_token(last)
     domain = (domain or "").strip().lower()

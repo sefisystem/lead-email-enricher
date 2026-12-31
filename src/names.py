@@ -7,12 +7,14 @@ Pattern table (the exact order used by the tool):
     2  flastname       {first_initial}{last}    jdoe
     3  first.last      {first}.{last}           john.doe
     4  firstname       {first}{last}            johndoe
-    5  firstl          {first}{last_initial}    johnd
-    6  lastname        {last}                   doe
-    7  f.lastname      {first_initial}.{last}   j.doe
-    8  first.l         {first}.{last_initial}   john.d
-    9  fl              {first_initial}{last_initial}  jd
-    10 lastnamefirst   {last}{first}            doejohn
+    5  lastname        {last}                   doe
+    6  f.lastname      {first_initial}.{last}   j.doe
+    7  first.l         {first}.{last_initial}   john.d
+    8  fl              {first_initial}{last_initial}  jd
+    9  lastnamefirst   {last}{first}            doejohn
+
+First + last initial (`johnd@`) is intentionally never tried as a guess and
+supplied addresses with that shape are not accepted as owner addresses.
 
 For each pattern, a common nickname for the owner's first name is probed
 before the formal name when one exists (Michael -> mike@ then michael@,
@@ -77,18 +79,23 @@ PATTERNS: Tuple[Tuple[int, str, str, str], ...] = (
     (2, "flastname", "{first_initial}{last}", "First initial + last name"),
     (3, "first.last", "{first}.{last}", "First name + dot + last name"),
     (4, "firstname", "{first}{last}", "First name + last name concatenated"),
-    (5, "firstl", "{first}{last_initial}", "First name + last initial"),
-    (6, "lastname", "{last}", "Last name only"),
-    (7, "f.lastname", "{first_initial}.{last}", "First initial + dot + last name"),
-    (8, "first.l", "{first}.{last_initial}", "First name + dot + last initial"),
-    (9, "fl", "{first_initial}{last_initial}", "First initial + last initial"),
-    (10, "lastnamefirst", "{last}{first}", "Last name + first name concatenated"),
+    (5, "lastname", "{last}", "Last name only"),
+    (6, "f.lastname", "{first_initial}.{last}", "First initial + dot + last name"),
+    (7, "first.l", "{first}.{last_initial}", "First name + dot + last initial"),
+    (8, "fl", "{first_initial}{last_initial}", "First initial + last initial"),
+    (9, "lastnamefirst", "{last}{first}", "Last name + first name concatenated"),
+    (10, "first_last", "{first}_{last}", "First name + underscore + last name"),
+    (11, "last.first", "{last}.{first}", "Last name + dot + first name"),
+    (12, "first-last", "{first}-{last}", "First name + hyphen + last name"),
+    (13, "f", "{first_initial}", "First initial only"),
+    (14, "first1", "{first}1", "First name + digit suffix 1"),
+    (15, "first123", "{first}123", "First name + digit suffix 3"),
 )
 
 # Recognised when supplied in a lead email, but never generated as guesses.
 LEGACY_OWNER_PATTERNS: Tuple[Tuple[int, str, str, str], ...] = (
-    (11, "lastfirstname", "{last_initial}{first}", "Last initial + first name"),
-    (12, "last.first", "{last}.{first}", "Last name + dot + first name"),
+    (16, "lastfirstname", "{last_initial}{first}", "Last initial + first name"),
+    # last.first removed from legacy and now included as pattern 11 above.
 )
 
 OWNER_MATCH_PATTERNS = PATTERNS + LEGACY_OWNER_PATTERNS
@@ -338,11 +345,16 @@ def owner_address_localparts(first: str, last: str) -> set:
         for suffix in _GENERATIONAL_SUFFIXES:
             localparts.add(variant + suffix)
         if last:
-            # Surname-only mailbox (danko@) and first/last-initial forms
-            # (adamc@, smithj@) that are common but outside the guessing table.
+            # Surname-only mailbox (danko@) and last + first-initial (smithj@)
+            # that are common but outside the guessing table.  First + last
+            # initial (adamc@) is intentionally excluded (even when it collides
+            # with a possessive such as andriis@ for Andrii Spivak).
             localparts.add(last)
-            localparts.add(variant + last[:1])
             localparts.add(last + variant[:1])
+    if last:
+        localparts.difference_update(
+            variant + last[:1] for variant in first_variants
+        )
     return {localpart for localpart in localparts if localpart}
 
 
@@ -350,17 +362,29 @@ def localpart_matches_owner(localpart: str, first: str, last: str) -> bool:
     """True when an email local part is one of the owner's own name forms.
 
     Dots, underscores, hyphens and capitalization are ignored, and a trailing
-    number is tolerated (``jdoe77@`` matches ``jdoe``).  Beyond the ten
+    number is tolerated (``jdoe77@`` matches ``jdoe``).  Beyond the nine
     guessing patterns (and the two legacy patterns) it also recognises clear
-    owner forms such as a surname
-    only (``danko@``), first + last initial (``adamc@``), possessive
-    (``lanas@``), generational suffix (``pierresr@``) and common given-name
-    nicknames (``steve@`` for Stephen).  Role words such as ``info``,
-    ``sales``, ``hello`` or another person's name do not match.
+    owner forms such as a surname only (``danko@``), last + first initial
+    (``smithj@``), possessive (``lanas@``), generational suffix
+    (``pierresr@``) and common given-name nicknames (``steve@`` for Stephen).
+    Concatenated first + last initial (``adamc@``) is intentionally rejected,
+    while the dotted form (``adam.c@``, pattern ``first.l``) is accepted.
+    Role words such as ``info``, ``sales``, ``hello`` or another person's name
+    do not match.
     """
-    normalized = _strip_digits(normalize_token(localpart))
+    raw = _strip_digits(strip_accents(localpart or "").strip().lower())
+    normalized = normalize_token(raw)
     if not normalized:
         return False
+    first_variants = first_name_variants(first)
+    short_last = normalize_token(last)[:1] if last else ""
+    if short_last and first_variants:
+        dotted = {variant + "." + short_last for variant in first_variants}
+        if raw in dotted:
+            return True
+        concatenated = {variant + short_last for variant in first_variants}
+        if normalized in concatenated:
+            return False
     return normalized in owner_address_localparts(first, last)
 
 

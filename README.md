@@ -8,7 +8,7 @@ candidates and probing them over SMTP from your VPS.
   port 25 egress happens from the VPS IP, not your laptop.
 - Detects catch-all domains from the first three generated name candidates
   **before** testing the rest: all three accepted means catch-all.
-- Tests the ten name patterns in likelihood order, tries a common nickname
+- Tests the fifteen name patterns in likelihood order, tries a common nickname
   before the formal first name, and stops at the first valid address.
 - Handles leads that already include an email address: free-provider addresses
   and the owner's own address are verified as supplied without guessing, while
@@ -303,16 +303,21 @@ Given `John Doe` and `example.com`, candidates are tested in this exact order:
 | 2 | `flastname` | `jdoe@example.com` | First initial + last name |
 | 3 | `first.last` | `john.doe@example.com` | First name + dot + last name |
 | 4 | `firstname` | `johndoe@example.com` | First name + last name concatenated |
-| 5 | `firstl` | `johnd@example.com` | First name + last initial |
-| 6 | `lastname` | `doe@example.com` | Last name only |
-| 7 | `f.lastname` | `j.doe@example.com` | First initial + dot + last name |
-| 8 | `first.l` | `john.d@example.com` | First name + dot + last initial |
-| 9 | `fl` | `jd@example.com` | First initial + last initial |
-| 10 | `lastnamefirst` | `doejohn@example.com` | Last name + first name concatenated |
+| 5 | `lastname` | `doe@example.com` | Last name only |
+| 6 | `f.lastname` | `j.doe@example.com` | First initial + dot + last name |
+| 7 | `first.l` | `john.d@example.com` | First name + dot + last initial |
+| 8 | `fl` | `jd@example.com` | First initial + last initial |
+| 9 | `lastnamefirst` | `doejohn@example.com` | Last name + first name concatenated |
+| 10 | `first_last` | `john_doe@example.com` | First name + underscore + last name |
+| 11 | `last.first` | `doe.john@example.com` | Last name + dot + first name |
+| 12 | `first-last` | `john-doe@example.com` | First name + hyphen + last name |
+| 13 | `f` | `j@example.com` | First initial only |
+| 14 | `first1` | `john1@example.com` | First name + digit suffix 1 |
+| 15 | `first123` | `john123@example.com` | First name + digit suffix 3 |
 
-The order follows observed hit rates for the first four patterns (`first` ≈45%
-success when probed, `flastname` ≈14%, `first.last` ≈7%, `firstname` ≈3.5%);
-the newer forms follow.
+The order follows observed hit rates for the first nine patterns (first ≈45% success when
+probed, `flastname` ≈14%, `first.last` ≈7%, `firstname` ≈3.5%); the newer forms
+(numbers 10–15) follow with typically lower acceptance rates.
 
 **Nicknames are prioritized.** Within each pattern, a common nickname for the
 owner's first name is probed before the formal spelling, with the formal name
@@ -323,9 +328,10 @@ kept as a fallback. For example, `Robert Smith` tries `bob@`, `robert@`,
 nickname still comes first with the formal name as fallback.
 
 Two earlier patterns — `lastfirstname` (`djohn@`) and `last.first`
-(`doe.john@`) — are no longer probed. They are still recognised as
-owner-address forms when they appear in a supplied email address, so such
-addresses are verified as supplied instead of being discarded.
+(`doe.john@`) — are no longer probed as hidden guesses (``last.first`` is now
+pattern 11). They are still recognised as owner-address forms when they appear
+in a supplied email address, so such addresses are verified as supplied instead
+of being discarded.
 
 Name handling:
 

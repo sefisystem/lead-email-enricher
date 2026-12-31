@@ -85,6 +85,22 @@ FREE_EMAIL_PROVIDERS = {
     "jet2.net",
 }
 
+# Accept-all free providers: their SMTP servers often accept unknown
+# recipients, so RCPT TO cannot prove a mailbox exists. Supplied addresses on
+# these domains are skipped without any probe.
+SKIP_FREE_PROVIDERS = {
+    "yahoo.com",
+    "yahoo.co.uk",
+    "yahoo.ca",
+    "ymail.com",
+    "rocketmail.com",
+    "aol.com",
+    "outlook.com",
+    "outlook.co.uk",
+    "outlook.ca",
+    "mail.com",
+}
+
 SOCIAL_DOMAINS = {
     "facebook.com",
     "fb.com",
@@ -181,6 +197,18 @@ def split_email(value: str) -> Optional[Tuple[str, str]]:
 
 def is_free_provider(domain: str) -> bool:
     return (domain or "").strip().lower() in FREE_EMAIL_PROVIDERS
+
+
+def is_skipped_free_provider(domain: str) -> bool:
+    normalized = (domain or "").strip().lower().strip(".")
+    if not normalized:
+        return False
+    if normalized in SKIP_FREE_PROVIDERS:
+        return True
+    # Match regional Yahoo / Outlook / AOL domains (yahoo.co.uk, outlook.fr,
+    # aol.ca, ...) without listing every country code.
+    first_label = normalized.split(".", 1)[0]
+    return first_label in {"yahoo", "outlook", "aol"}
 
 
 def domain_from_website(value: str) -> Optional[str]:

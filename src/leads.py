@@ -12,6 +12,7 @@ from .domains import (
     domain_type,
     is_big_provider,
     is_free_provider,
+    is_skipped_free_provider,
     resolve_lead_domain,
     split_email,
 )
@@ -187,6 +188,20 @@ def _make_lead(
     else:
         localpart, email_domain = "", ""
 
+    if email_domain and is_skipped_free_provider(email_domain):
+        # Yahoo / Outlook / AOL / Ymail / Mail.com accept unknown recipients,
+        # so a 250 is not proof.  Skip these leads without any SMTP probe.
+        lead.domain = email_domain
+        lead.domain_source = "company_email"
+        lead.domain_type = domain_type(email_domain)
+        lead.big_provider = True
+        lead.email_handling = "skipped_free_provider"
+        lead.error = "skipped_accept_all_provider"
+        lead.notes = (
+            "skipped supplied address on accept-all provider %s; "
+            "no SMTP probe" % email_domain
+        )
+        return lead
     if email_domain and is_free_provider(email_domain):
         # A free-provider address (gmail, shaw, telus, ...) is verified exactly
         # as supplied.  Never guess name patterns on a free provider.

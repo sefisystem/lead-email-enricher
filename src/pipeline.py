@@ -354,6 +354,10 @@ def run_pipeline(
         else:
             loaded = 0
             for lead in leads:
+                # Invalid/skipped leads must stay invalid even if an older
+                # state file still holds a result for them.
+                if lead.error:
+                    continue
                 saved = state.get(lead.key)
                 if saved:
                     results[lead.key].apply_state(saved)

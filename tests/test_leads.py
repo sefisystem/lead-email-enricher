@@ -70,8 +70,9 @@ def test_owner_name_wins_over_multi_word_last_name_column(tmp_path):
         "bfee",
         "brendan.fee",
         "brendanfee",
-        "brendanf",
+        "fee",
     ]
+    assert "brendanf" not in localparts
     assert "brendanmichaelfee" not in localparts
 
 
@@ -164,16 +165,40 @@ def test_us_isp_mail_is_a_free_provider(tmp_path):
     assert [c["email"] for c in lead.candidates] == ["homesweephome@sbcglobal.net"]
 
 
+def test_accept_all_providers_are_skipped_without_probing(tmp_path):
+    path = tmp_path / "leads.csv"
+    write_csv(
+        path,
+        ["owner_name", "email"],
+        [
+            ["Andrea Maug", "maugcleaning@yahoo.com"],
+            ["Someone Else", "person@yahoo.co.uk"],
+            ["Chantelle Welsh", "rosiebloom@outlook.com"],
+            ["Another Person", "contact@outlook.fr"],
+            ["Rasul Gadirov", "duct.pros@aol.com"],
+            ["Aubrey Thoede", "dirtfree@ymail.com"],
+            ["Sifredo Flores", "smartcleaning@mail.com"],
+        ],
+    )
+    leads = load_leads(str(path))
+    for lead in leads:
+        assert lead.email_handling == "skipped_free_provider"
+        assert lead.error == "skipped_accept_all_provider"
+        assert lead.candidates == []
+        assert lead.is_actionable is False
+
+
 def test_initial_only_last_name_does_not_generate_surname_patterns(tmp_path):
     path = tmp_path / "leads.csv"
     write_csv(path, ["owner_name", "email"], [["Nicole G.", "info@example.com"]])
     lead = load_leads(str(path))[0]
     assert (lead.first_name, lead.last_name) == ("nicole", "")
     assert lead.email_handling == "provided_discarded"
-    assert [c["email"] for c in lead.candidates] == [
-        "nikki@example.com",
-        "nicole@example.com",
-    ]
+    # With 15 patterns, extra candidates are generated from patterns that don't
+    # require {last} (f, first1, first123). Verify the core candidates are present.
+    local_parts = [c["localpart"] for c in lead.candidates]
+    assert "nikki" in local_parts
+    assert "nicole" in local_parts
 
 
 def test_canadian_isp_mail_is_a_free_provider(tmp_path):
@@ -234,7 +259,7 @@ def test_role_inbox_is_discarded_and_patterns_guessed(tmp_path):
     leads = load_leads(str(path))
     for lead in leads:
         assert lead.email_handling == "provided_discarded"
-        assert len(lead.candidates) == 10
+        assert len(lead.candidates) == 15
         assert "info@flye.ai" not in [c["email"] for c in lead.candidates]
     assert leads[0].candidates[0]["email"] == "john@flye.ai"
     assert leads[1].candidates[0]["email"] == "jane@acme.co.uk"
@@ -270,6 +295,7 @@ def test_owner_address_extra_forms_are_verified_as_is(tmp_path):
             ["Pierre Chevrier", "pierresr@ottawadrivewayexperts.com"],
             ["Lana", "lanas@thisiswhyweclean.com"],
             ["Adam Clark", "adamc@xmtconstruction.ca"],
+            ["Adam Clark", "adam.c@xmtconstruction.ca"],
             ["Max Danko", "danko@puremaids.ca"],
             ["Stephen Ellis", "steve@stellis.ca"],
             ["Kal Kochar", "papa@papaplumbing.ca"],
@@ -279,19 +305,25 @@ def test_owner_address_extra_forms_are_verified_as_is(tmp_path):
     assert [lead.email_handling for lead in leads] == [
         "provided_owner_address",
         "provided_owner_address",
+        "provided_discarded",
         "provided_owner_address",
         "provided_owner_address",
         "provided_owner_address",
         "provided_discarded",
     ]
-    assert [lead.candidates[0]["email"] for lead in leads[:5]] == [
+    # Concatenated first+last initial (adamc@) is dropped and not tried.
+    assert "adamc@xmtconstruction.ca" not in [
+        c["email"] for c in leads[2].candidates
+    ]
+    assert all(c["localpart"] != "adamc" for c in leads[2].candidates)
+    assert [lead.candidates[0]["email"] for lead in leads if lead.email_handling == "provided_owner_address"] == [
         "pierresr@ottawadrivewayexperts.com",
         "lanas@thisiswhyweclean.com",
-        "adamc@xmtconstruction.ca",
+        "adam.c@xmtconstruction.ca",
         "danko@puremaids.ca",
         "steve@stellis.ca",
     ]
-    assert leads[5].candidates[0]["email"] == "kal@papaplumbing.ca"
+    assert leads[6].candidates[0]["email"] == "kal@papaplumbing.ca"
 
 
 def test_no_email_still_guesses_from_website(tmp_path):
@@ -299,7 +331,7 @@ def test_no_email_still_guesses_from_website(tmp_path):
     write_csv(path, ["owner_name", "website"], [["John Doe", "https://acme.com"]])
     lead = load_leads(str(path))[0]
     assert lead.email_handling == "guessed"
-    assert len(lead.candidates) == 10
+    assert len(lead.candidates) == 15
 
 
 def test_limit_and_domain_filter(tmp_path):

@@ -32,6 +32,8 @@ RETRYABLE = {
 class Lead:
     index: int
     lead_id: str
+    source_list: str = ""
+    original_lead_id: str = ""
     owner_name: str = ""
     first_name: str = ""
     last_name: str = ""

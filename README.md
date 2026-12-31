@@ -497,6 +497,79 @@ Use `--no-resume` to start over deliberately.
 
 ---
 
+## Rerun not-found leads (only untried guesses)
+
+`--rerun-from STATE_JSON` is a separate run mode for leads that came back
+`not_found` in a prior run. It reads the prior state, keeps only leads whose
+prior status matches `--rerun-status` (default `not_found`), regenerates the
+current candidate list, and **removes every candidate that already appears in
+any prior `attempts`**. Only newly available guesses are probed — for example
+patterns added after the original run or nickname variants — so the same
+address is never probed twice.
+
+For several lists, `--rerun-manifest MANIFEST_JSON` runs a combined rerun. It
+reads every source input and prior state listed in the manifest, builds one
+attempted-email ledger across all sources, filters candidates against that
+ledger, and combines the selected leads into one run. Leads get unique prefixed
+IDs (`<source_label>::<original_id>`); the CSV outputs carry `source_list` and
+`original_lead_id`, and duplicate leads/domains across lists share the worker's
+probe cache so each new address is probed only once per domain.
+
+```bash
+# Single list. Use a FRESH --out directory so the original state/outputs stay untouched.
+python enrich.py leads/owner-names-962.csv \
+  --rerun-from results/owner-names-962/owner-names-962_state.json \
+  --out results/notfound-rerun \
+  --transport local
+
+# Combined multi-list rerun.
+python enrich.py --rerun-manifest rerun_manifest.json \
+  --out results/notfound-rerun \
+  --transport local
+
+# Another prior status (e.g. retry temp_fail leads with the same rule):
+python enrich.py leads.csv --rerun-from state.json --rerun-status temp_fail --out results/rerun-temp
+```
+
+Example manifest:
+
+```json
+{
+  "status": "not_found",
+  "combined_input": "results/notfound-rerun/notfound-rerun-input.csv",
+  "sources": [
+    {"label": "master", "input": "leads/master.csv", "state": "results/master_state.json"},
+    {"label": "owner-962", "input": "leads/owner-names-962.csv", "state": "results/owner-names-962/owner-names-962_state.json"}
+  ]
+}
+```
+
+Relative paths in the manifest resolve from the manifest's directory. The
+combined input CSV is rewritten deterministically from the selected leads and
+is used as the rerun's input fingerprint, so auto-resume works after an
+interruption.
+
+What it writes:
+
+- `<stem>_rerun_<status>_<timestamp>.csv` — one row per prior-status lead:
+  `source_list`, `lead_id` (original), `combined_lead_id`, `domain`,
+  `prior_attempts`, `new_candidates`, `new_candidate_emails`, `selected`, `note`.
+  Leads with nothing new to probe are listed with `selected=no` and skipped.
+- The usual `enriched` / `verified` / `catch_all` / `unverified` / `summary`
+  files and `<stem>_state.json` for the selected leads only. The summary adds
+  `rerun_from`, `rerun_status`, `rerun_report`, `rerun_leads_in_prior_status`,
+  `rerun_leads_selected`, and `rerun_untried_candidates`.
+
+Only leads where every new candidate was rejected are marked `not_found`. If
+any new candidate is throttled (`temp_fail`) or policy-blocked (`blocked`), the
+lead keeps that retryable status (or `catch_all` when the three-candidate check
+shows a catch-all domain); these are never folded into `not_found`.
+
+The rerun state is independent of the original state, so resume, `--retry-failed`
+and `--session K/N` work the same way inside the rerun output directory.
+
+---
+
 ## Testing
 
 ```bash
@@ -514,7 +587,8 @@ The suite covers:
 - early stop at the first valid candidate;
 - no `DATA` command ever sent;
 - `MAIL FROM` domain blocks and policy blocks;
-- pipeline outputs, state, resume, retry, dry-run, and local transport.
+- pipeline outputs, state, resume, retry, dry-run, and local transport;
+- not-found reruns that select only leads with untried candidates, filter out prior attempts, and combine multiple lists against one shared attempted-email ledger.
 
 The fake SMTP server in `tests/fake_smtp.py` lets the worker run end-to-end on
 `127.0.0.1` without port 25 or a VPS.

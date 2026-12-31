@@ -15,12 +15,19 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 from src.config import Config, ConfigError, parse_session_spec
 from src.leads import LeadFileError
 from src.pipeline import PipelineError, run_pipeline
+from src.rerun import (
+    RerunError,
+    build_manifest_rerun,
+    build_rerun_leads,
+    write_rerun_report,
+)
 from src.transport import build_transport
 
 VERSION = "1.0.0"
@@ -169,6 +176,32 @@ def build_parser() -> argparse.ArgumentParser:
     )
     behaviour.add_argument("--verbose", "-v", action="store_true", default=False)
     behaviour.add_argument("--version", action="version", version="%(prog)s " + VERSION)
+    behaviour.add_argument(
+        "--rerun-from",
+        default=None,
+        metavar="STATE_JSON",
+        help=(
+            "Separate rerun mode: select leads whose status in this prior state "
+            "equals --rerun-status and probe only candidates not already in any "
+            "prior attempts. Use a fresh --out directory."
+        ),
+    )
+    behaviour.add_argument(
+        "--rerun-manifest",
+        default=None,
+        metavar="MANIFEST_JSON",
+        help=(
+            "Separate combined rerun mode: JSON manifest listing source inputs "
+            "and their prior states. Selects leads with --rerun-status, filters "
+            "candidates against attempts from every source, and probes each new "
+            "domain/address at most once. Use a fresh --out directory."
+        ),
+    )
+    behaviour.add_argument(
+        "--rerun-status",
+        default=None,
+        help="Prior status selected by rerun mode (default: not_found or manifest status)",
+    )
     return parser
 
 
@@ -279,10 +312,121 @@ def main(argv=None) -> int:
             print(json.dumps(info, indent=2, ensure_ascii=False))
             return 0 if info.get("ok") else 1
 
-        if not args.input:
-            parser.error("input file is required unless --check is used")
+        if args.rerun_from and args.rerun_manifest:
+            parser.error("use only one of --rerun-from and --rerun-manifest")
+        if not args.input and not args.rerun_manifest:
+            parser.error(
+                "input file is required unless --check or --rerun-manifest is used"
+            )
 
         config.validate()
+        if args.rerun_manifest:
+            if args.limit:
+                raise RerunError("--limit is not supported with --rerun-manifest")
+            manifest_rerun = build_manifest_rerun(
+                args.rerun_manifest,
+                prior_status=args.rerun_status,
+                domain_filter=args.domain,
+            )
+            selected = manifest_rerun.selected
+            report = manifest_rerun.report
+            status_label = manifest_rerun.prior_status
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            out_dir = Path(config.out_dir)
+            report_path = out_dir / (
+                "%s_rerun_%s_%s.csv"
+                % (Path(args.rerun_manifest).stem, status_label, stamp)
+            )
+            write_rerun_report(report_path, report)
+            new_total = sum(len(lead.candidates) for lead in selected)
+            per_source = {}
+            for row in report:
+                label = row["source_list"] or "-"
+                bucket = per_source.setdefault(label, [0, 0, 0])
+                bucket[0] += 1
+                if row["selected"] == "yes":
+                    bucket[1] += 1
+                    bucket[2] += row["new_candidates"]
+            print(
+                "[rerun] manifest %s: %d prior %s lead(s), %d with untried candidates, "
+                "%d untried candidate(s); report: %s"
+                % (
+                    args.rerun_manifest,
+                    len(report),
+                    status_label,
+                    len(selected),
+                    new_total,
+                    report_path,
+                )
+            )
+            for label, (total, chosen, candidates) in per_source.items():
+                print(
+                    "[rerun]   %-24s prior=%d selected=%d candidates=%d"
+                    % (label, total, chosen, candidates)
+                )
+            if not selected:
+                print("[rerun] nothing new to probe")
+                return 0
+            run_pipeline(
+                config,
+                str(manifest_rerun.combined_input_path),
+                leads=selected,
+                summary_extra={
+                    "rerun_from": str(Path(args.rerun_manifest).resolve()),
+                    "rerun_status": status_label,
+                    "rerun_report": str(report_path),
+                    "rerun_leads_in_prior_status": len(report),
+                    "rerun_leads_selected": len(selected),
+                    "rerun_untried_candidates": new_total,
+                    "rerun_sources": manifest_rerun.sources,
+                },
+            )
+            return 0
+        if args.rerun_from:
+            status_label = args.rerun_status or "not_found"
+            selected, report = build_rerun_leads(
+                args.input,
+                args.rerun_from,
+                prior_status=status_label,
+                limit=args.limit,
+                domain_filter=args.domain,
+            )
+            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            out_dir = Path(config.out_dir)
+            report_path = out_dir / (
+                "%s_rerun_%s_%s.csv" % (Path(args.input).stem, status_label, stamp)
+            )
+            write_rerun_report(report_path, report)
+            new_total = sum(row["new_candidates"] for row in report)
+            print(
+                "[rerun] prior %s: %d %s lead(s), %d with untried candidates, "
+                "%d untried candidate(s); report: %s"
+                % (
+                    args.rerun_from,
+                    len(report),
+                    status_label,
+                    len(selected),
+                    new_total,
+                    report_path,
+                )
+            )
+            if not selected:
+                print("[rerun] nothing new to probe")
+                return 0
+            run_pipeline(
+                config,
+                args.input,
+                leads=selected,
+                summary_extra={
+                    "rerun_from": str(Path(args.rerun_from).resolve()),
+                    "rerun_status": status_label,
+                    "rerun_report": str(report_path),
+                    "rerun_leads_in_prior_status": len(report),
+                    "rerun_leads_selected": len(selected),
+                    "rerun_untried_candidates": new_total,
+                },
+            )
+            return 0
         run_pipeline(
             config,
             args.input,
@@ -296,6 +440,9 @@ def main(argv=None) -> int:
         return 2
     except LeadFileError as exc:
         print("input error: %s" % exc, file=sys.stderr)
+        return 2
+    except RerunError as exc:
+        print("rerun error: %s" % exc, file=sys.stderr)
         return 2
     except PipelineError as exc:
         print("pipeline error: %s" % exc, file=sys.stderr)

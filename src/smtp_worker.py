@@ -705,11 +705,14 @@ class DomainProber:
                 break
 
         if not valid_email and status not in ("timeout", "blocked"):
+            # Never fold an inconclusive (temp/blocked) attempt into not_found.
+            # Only leads where every probed candidate was rejected are proven
+            # not_found; any throttle/policy block stays retryable.
             if connection_failed:
                 status = "blocked"
-            elif saw_blocked and not saw_rejected:
+            elif saw_blocked:
                 status = "blocked"
-            elif saw_temp and not saw_rejected:
+            elif saw_temp:
                 status = "temp_fail"
             else:
                 status = "not_found"

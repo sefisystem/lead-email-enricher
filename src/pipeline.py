@@ -309,11 +309,14 @@ def run_pipeline(
     input_path: str,
     limit: Optional[int] = None,
     domain_filter: Optional[str] = None,
+    leads: Optional[List[Lead]] = None,
+    summary_extra: Optional[Dict] = None,
 ) -> Dict:
     started_monotonic = time.time()
     started_at = utc_now()
 
-    leads = load_leads(input_path, limit=limit, domain_filter=domain_filter)
+    if leads is None:
+        leads = load_leads(input_path, limit=limit, domain_filter=domain_filter)
     results: Dict[str, LeadResult] = {}
 
     for lead in leads:
@@ -447,8 +450,11 @@ def run_pipeline(
         duration=time.time() - started_monotonic,
         transport_info=transport_info,
         state_path=state.path,
+        extra_summary=summary_extra,
     )
     summary = print_summary(ordered, outputs, config, time.time() - started_monotonic)
+    if summary_extra:
+        summary.update(summary_extra)
     return summary
 
 
@@ -630,6 +636,8 @@ def _run_live(
 # ---------------------------------------------------------------------------
 FIELDNAMES = [
     "lead_id",
+    "source_list",
+    "original_lead_id",
     "owner_name",
     "first_name",
     "last_name",
@@ -665,6 +673,8 @@ def _result_row(result: LeadResult) -> Dict:
     lead = result.lead
     return {
         "lead_id": lead.lead_id,
+        "source_list": lead.source_list,
+        "original_lead_id": lead.original_lead_id,
         "owner_name": lead.owner_name,
         "first_name": lead.first_name,
         "last_name": lead.last_name,
@@ -714,6 +724,7 @@ def write_outputs(
     duration: float,
     transport_info: Dict,
     state_path: Path,
+    extra_summary: Optional[Dict] = None,
 ) -> Dict[str, str]:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     stem = Path(input_path).stem
@@ -762,6 +773,8 @@ def write_outputs(
         "state_file": str(state_path),
         "outputs": {name: str(path) for name, path in paths.items()},
     }
+    if extra_summary:
+        summary.update(extra_summary)
     with paths["summary"].open("w", encoding="utf-8") as handle:
         json.dump(summary, handle, indent=2, ensure_ascii=False)
 

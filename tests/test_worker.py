@@ -228,6 +228,40 @@ def test_greylist_marks_temp_fail():
         server.stop()
 
 
+def test_mixed_rejected_and_temp_is_temp_fail_not_not_found():
+    server = FakeSMTPServer(temp_addresses=["jdoe@example.com"])
+    try:
+        code, events = run_worker(
+            server, make_payload(["john@example.com", "jdoe@example.com"])
+        )
+        assert code == 0
+        event = lead_event(events)
+        assert event["status"] == "temp_fail"
+        assert [attempt["class"] for attempt in event["attempts"]] == [
+            "rejected",
+            "temp",
+        ]
+    finally:
+        server.stop()
+
+
+def test_mixed_rejected_and_blocked_is_blocked_not_not_found():
+    server = FakeSMTPServer(policy_addresses=["jdoe@example.com"])
+    try:
+        code, events = run_worker(
+            server, make_payload(["john@example.com", "jdoe@example.com"])
+        )
+        assert code == 0
+        event = lead_event(events)
+        assert event["status"] == "blocked"
+        assert [attempt["class"] for attempt in event["attempts"]] == [
+            "rejected",
+            "blocked",
+        ]
+    finally:
+        server.stop()
+
+
 def test_policy_block_is_not_mistaken_for_missing_mailbox():
     server = FakeSMTPServer(policy_addresses=["john@example.com"])
     try:

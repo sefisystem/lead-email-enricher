@@ -72,6 +72,7 @@ class ManifestRerun:
     combined_input_path: Path
     prior_status: str
     sources: List[Dict]
+    attempted_states: List[str]
 
 
 def load_prior_state(path: str) -> Dict[str, Dict]:
@@ -116,12 +117,15 @@ def _build_from_sources(
     combined: bool,
     domain_filter: Optional[str] = None,
     limit: Optional[int] = None,
+    extra_attempted_results: Sequence[Dict[str, Dict]] = (),
 ) -> Tuple[List[Lead], List[Dict]]:
     labels = [source.label for source in sources]
     if len(set(labels)) != len(labels):
         raise RerunError("duplicate source labels in rerun manifest: %s" % labels)
     results_by_source = [load_prior_state(source.state_path) for source in sources]
-    attempted_globally = _global_attempted_emails(results_by_source)
+    attempted_globally = _global_attempted_emails(
+        list(results_by_source) + list(extra_attempted_results)
+    )
 
     selected: List[Lead] = []
     report: List[Dict] = []
@@ -295,12 +299,25 @@ def build_manifest_rerun(
         label = str(item.get("label") or Path(input_path).stem)
         sources.append(RerunSource(label=label, input_path=input_path, state_path=state_path))
 
+    raw_attempted = manifest.get("attempted_states") or []
+    if not isinstance(raw_attempted, list):
+        raise RerunError("rerun manifest 'attempted_states' must be a list of state paths")
+    attempted_states: List[str] = []
+    extra_attempted_results: List[Dict[str, Dict]] = []
+    for value in raw_attempted:
+        if not value:
+            raise RerunError("rerun manifest 'attempted_states' contains an empty path")
+        state_path = _resolve_path(base, str(value))
+        attempted_states.append(state_path)
+        extra_attempted_results.append(load_prior_state(state_path))
+
     selected, report = _build_from_sources(
         sources,
         prior_status=prior_status or manifest.get("status") or "not_found",
         combined=True,
         domain_filter=domain_filter,
         limit=None,
+        extra_attempted_results=extra_attempted_results,
     )
     status_label = prior_status or manifest.get("status") or "not_found"
 
@@ -324,6 +341,7 @@ def build_manifest_rerun(
             }
             for source in sources
         ],
+        attempted_states=attempted_states,
     )
 
 

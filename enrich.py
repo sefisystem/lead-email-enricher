@@ -379,6 +379,7 @@ def main(argv=None) -> int:
                     "rerun_leads_selected": len(selected),
                     "rerun_untried_candidates": new_total,
                     "rerun_sources": manifest_rerun.sources,
+                    "rerun_attempted_states": manifest_rerun.attempted_states,
                 },
             )
             return 0

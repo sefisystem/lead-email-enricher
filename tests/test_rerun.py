@@ -61,7 +61,7 @@ def test_build_rerun_leads_selects_only_untried_candidates(tmp_path):
     assert "john@a.com" not in emails  # attempted (case-insensitive match)
     assert "jdoe@a.com" not in emails  # attempted
     assert emails[0] == "john.doe@a.com"
-    assert len(emails) == 13
+    assert len(emails) == 6
     assert "rerun" in lead.notes.lower()
 
     # Every prior not_found lead is accounted for in the report.
@@ -69,7 +69,7 @@ def test_build_rerun_leads_selects_only_untried_candidates(tmp_path):
     assert set(by_id) == {"row_a", "row_b", "row_d"}
     assert by_id["row_a"]["selected"] == "yes"
     assert by_id["row_a"]["prior_attempts"] == 2
-    assert by_id["row_a"]["new_candidates"] == 13
+    assert by_id["row_a"]["new_candidates"] == 6
     assert by_id["row_b"]["selected"] == "no"
     assert by_id["row_b"]["new_candidates"] == 0
     assert "already tried" in by_id["row_b"]["note"]
@@ -131,6 +131,22 @@ def test_manifest_rerun_filters_against_all_sources_and_combines_output(tmp_path
         ),
         encoding="utf-8",
     )
+    # An in-flight rerun's state may be supplied as an attempts-only ledger:
+    # it filters candidates but does not add extra rows to the report.
+    progress_state = tmp_path / "progress_state.json"
+    progress_state.write_text(
+        json.dumps(
+            {
+                "results": {
+                    "some_other_key": {
+                        "status": "not_found",
+                        "attempts": [{"pattern": "lastname", "email": "doe@a.com"}],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
     combined_input = tmp_path / "combined" / "notfound-input.csv"
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
@@ -138,6 +154,7 @@ def test_manifest_rerun_filters_against_all_sources_and_combines_output(tmp_path
             {
                 "status": "not_found",
                 "combined_input": "combined/notfound-input.csv",
+                "attempted_states": ["progress_state.json"],
                 "sources": [
                     {"label": "list_a", "input": "a.csv", "state": "a_state.json"},
                     {"label": "list_b", "input": "b.csv", "state": "b_state.json"},
@@ -159,7 +176,9 @@ def test_manifest_rerun_filters_against_all_sources_and_combines_output(tmp_path
         emails = [candidate["email"] for candidate in lead.candidates]
         assert "john@a.com" not in emails
         assert "jdoe@a.com" not in emails
+        assert "doe@a.com" not in emails  # only in attempted_states ledger
         assert "johndoe@a.com" in emails
+    assert result.attempted_states == [str(progress_state)]
 
     assert len(result.report) == 2
     assert {row["source_list"] for row in result.report} == {"list_a", "list_b"}

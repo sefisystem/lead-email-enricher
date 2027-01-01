@@ -270,6 +270,7 @@ def test_rerun_pipeline_probes_only_untried_candidates(tmp_path, monkeypatch):
         helo_hostname="verifier.example.com",
         mail_from="probe@example.com",
         out_dir=str(tmp_path / "rerun_out"),
+        ip_block_file=str(tmp_path / "ip-blocked-domains.json"),
         concurrency=1,
         delay_seconds=0,
         resume=None,

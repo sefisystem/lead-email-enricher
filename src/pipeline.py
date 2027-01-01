@@ -16,7 +16,14 @@ from typing import Dict, Iterable, List, Optional, Tuple
 
 from .config import Config
 from .leads import load_leads
-from .models import RETRYABLE, SKIP_ON_RESUME, Lead, LeadResult
+from .models import (
+    IPBlockStore,
+    RETRYABLE,
+    SKIP_ON_RESUME,
+    Lead,
+    LeadResult,
+    ip_block_evidence,
+)
 from .mx import MXResolver, is_proofpoint_mx
 from .names import generate_candidates
 from .transport import BaseTransport, build_transport
@@ -28,6 +35,7 @@ STATUS_ORDER = [
     "not_found",
     "temp_fail",
     "blocked",
+    "ip_blocked",
     "timeout",
     "no_mx",
     "null_mx",
@@ -123,11 +131,9 @@ class StateStore:
 def _lead_state_should_run(result: LeadResult, retry_failed: bool) -> bool:
     if result.status == "pending":
         return True
-    if result.status in RETRYABLE:
-        return retry_failed
-    if result.status in SKIP_ON_RESUME:
+    if result.status not in RETRYABLE:
         return False
-    return True
+    return retry_failed
 
 
 def _new_result(lead: Lead, status: str, error: str = "", started: float = 0.0) -> LeadResult:
@@ -138,6 +144,62 @@ def _new_result(lead: Lead, status: str, error: str = "", started: float = 0.0) 
         checked_at=utc_now(),
         duration_seconds=round(time.time() - started, 2) if started else 0.0,
     )
+
+
+def _apply_ip_block_state(
+    leads: List[Lead],
+    results: Dict[str, LeadResult],
+    state: "StateStore",
+    ip_blocks: IPBlockStore,
+    retry_failed: bool,
+) -> Tuple[int, int]:
+    """Migrate old IP-blocked rows and skip any lead whose domain is listed.
+
+    Returns (migrated, skipped) counts. Existing valid/catch_all/not_found rows
+    are never overwritten; only rows that would otherwise run (pending or
+    retryable under --retry-failed) are marked ``ip_blocked``.
+    """
+    migrated = 0
+    for lead in leads:
+        result = results[lead.key]
+        if result.status != "blocked":
+            continue
+        evidence = ip_block_evidence(result.error, result.attempts)
+        if not evidence:
+            continue
+        result.status = "ip_blocked"
+        state.set(lead.key, result.to_state())
+        if lead.domain:
+            ip_blocks.add(
+                lead.domain,
+                reason=result.error or evidence,
+                mx_host=result.mx_host,
+                evidence=evidence,
+            )
+        migrated += 1
+
+    skipped = 0
+    for lead in leads:
+        if not lead.domain or not ip_blocks.contains(lead.domain):
+            continue
+        result = results[lead.key]
+        if not _lead_state_should_run(result, retry_failed):
+            continue
+        entry = ip_blocks.get(lead.domain) or {}
+        reasons = entry.get("reasons") or []
+        evidence = entry.get("evidence") or []
+        detail = (
+            reasons[-1]
+            if reasons
+            else (evidence[-1] if evidence else "sender-IP reputation block")
+        )
+        result.status = "ip_blocked"
+        result.error = "skipped: domain saved in IP block list (%s)" % detail
+        result.checked_at = utc_now()
+        state.set(lead.key, result.to_state())
+        skipped += 1
+
+    return migrated, skipped
 
 
 def catchall_probe_addresses(leads: List[Lead]) -> List[str]:
@@ -174,6 +236,7 @@ def process_domain(
     resolver: MXResolver,
     transport: BaseTransport,
     config: Config,
+    ip_blocks: Optional[IPBlockStore] = None,
 ) -> Tuple[Dict[str, LeadResult], Optional[Dict]]:
     started = time.time()
     mx = resolver.resolve(domain)
@@ -194,17 +257,19 @@ def process_domain(
 
     if config.park_proofpoint and is_proofpoint_mx(mx.hosts):
         # Proofpoint Dynamic Reputation blocks this sending IP before evaluating
-        # the recipient. Park the domain without probing; rerun it later from a
-        # clean IP with ENRICH_PARK_PROOFPOINT=0.
+        # the recipient. Park the domain without probing; it is saved in the
+        # IP block list, so remove it there and use a clean IP to retry.
+        store = ip_blocks or IPBlockStore(getattr(config, "ip_block_file", None) or None)
         message = (
             "parked: Proofpoint gateway %s (IP reputation block; "
-            "rerun from a clean IP)" % mx.hosts[0]
+            "saved to IP block list)" % mx.hosts[0]
         )
         for lead in leads:
-            result = _new_result(lead, "blocked", message, started)
+            result = _new_result(lead, "ip_blocked", message, started)
             result.mx_host = mx.hosts[0]
             result.mx_source = mx.source
             results[lead.key] = result
+        store.add(domain, reason=message, mx_host=mx.hosts[0], evidence=message)
         return results, None
 
     payload = {
@@ -368,6 +433,24 @@ def run_pipeline(
             if loaded:
                 print("[state] resumed %d lead(s) from %s" % (loaded, state.path))
 
+    ip_blocks = IPBlockStore(config.ip_block_file or None)
+    if not config.dry_run:
+        migrated, skipped = _apply_ip_block_state(
+            leads, results, state, ip_blocks, config.retry_failed
+        )
+        if migrated or skipped:
+            state.save()
+        if migrated:
+            print(
+                "[ip-block] reclassified %d previously blocked lead(s) as ip_blocked"
+                % migrated
+            )
+        if skipped:
+            print(
+                "[ip-block] skipped %d lead(s) in saved IP-blocked domain(s) (%s)"
+                % (skipped, ip_blocks.path)
+            )
+
     pending_groups: List[Tuple[str, List[Lead]]] = []
     for domain, domain_leads in groups.items():
         todo = [
@@ -435,7 +518,7 @@ def run_pipeline(
 
         try:
             _run_live(
-                pending_groups, resolver, transport, config, results, state
+                pending_groups, resolver, transport, config, results, state, ip_blocks
             )
         finally:
             transport.close()
@@ -570,12 +653,16 @@ def _run_live(
     config: Config,
     results: Dict[str, LeadResult],
     state: StateStore,
+    ip_blocks: Optional[IPBlockStore] = None,
 ) -> None:
     total = len(pending_groups)
     completed = 0
+    store = ip_blocks or IPBlockStore(config.ip_block_file or None)
     executor = ThreadPoolExecutor(max_workers=config.concurrency)
     futures = {
-        executor.submit(process_domain, domain, leads, resolver, transport, config): (
+        executor.submit(
+            process_domain, domain, leads, resolver, transport, config, store
+        ): (
             domain,
             leads,
         )
@@ -592,14 +679,33 @@ def _run_live(
                 }
                 control = None
 
+            new_ip_block = None
             for lead in leads:
                 result = domain_results.get(lead.key)
                 if result is None:
                     result = _new_result(
                         lead, "error", "internal error: domain result missing"
                     )
+                # Record sender-IP reputation blocks as terminal so future
+                # resumes/--retry-failed skip them.
+                if result.status == "blocked":
+                    evidence = ip_block_evidence(result.error, result.attempts)
+                    if evidence:
+                        result.status = "ip_blocked"
+                        if not result.error:
+                            result.error = evidence
+                        if new_ip_block is None:
+                            new_ip_block = (
+                                result.error or evidence,
+                                result.mx_host or "",
+                                evidence,
+                            )
                 results[lead.key] = result
                 state.set(lead.key, result.to_state())
+            if new_ip_block is not None and domain:
+                reason, mx_host, evidence = new_ip_block
+                if store.add(domain, reason=reason, mx_host=mx_host, evidence=evidence):
+                    print("[ip-block] saved %s to %s" % (domain, store.path))
             state.save()
 
             completed += 1

@@ -160,6 +160,7 @@ def make_config(tmp_path):
         helo_hostname="verifier.example.com",
         mail_from="probe@example.com",
         out_dir=str(tmp_path / "out"),
+        ip_block_file=str(tmp_path / "ip-blocked-domains.json"),
         concurrency=2,
         delay_seconds=0,
         resume=None,
@@ -237,9 +238,13 @@ def test_proofpoint_domains_are_parked_without_probing(tmp_path, monkeypatch):
 
     assert transport.calls == ["a.com"]
     rows = {row["owner_name"]: row for row in read_csv_rows(summary["outputs"]["all"])}
-    assert rows["Pat Parked"]["status"] == "blocked"
+    assert rows["Pat Parked"]["status"] == "ip_blocked"
     assert "parked" in rows["Pat Parked"]["error"].lower()
     assert rows["Pat Parked"]["mx_host"] == "mx1-us1.ppe-hosted.com"
+    block_file = tmp_path / "ip-blocked-domains.json"
+    assert block_file.exists()
+    blocked = json.loads(block_file.read_text(encoding="utf-8"))
+    assert "parked.com" in blocked["domains"]
 
 
 def test_resume_skips_completed_leads(tmp_path, monkeypatch):

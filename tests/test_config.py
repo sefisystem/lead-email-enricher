@@ -93,6 +93,13 @@ def test_env_park_proofpoint(monkeypatch):
     assert config.public_dict()["park_proofpoint"] is True
 
 
+def test_env_ip_block_file(monkeypatch):
+    monkeypatch.setenv("ENRICH_IP_BLOCK_FILE", "custom/ip-blocks.json")
+    config = Config.from_env()
+    assert config.ip_block_file == "custom/ip-blocks.json"
+    assert config.public_dict()["ip_block_file"] == "custom/ip-blocks.json"
+
+
 def test_validate_rejects_partial_session():
     config = Config(
         transport="local",

@@ -35,6 +35,7 @@ def test_full_pipeline_with_local_transport_and_fake_smtp(tmp_path, monkeypatch)
         concurrency=1,
         delay_seconds=0,
         out_dir=str(tmp_path / "out"),
+        ip_block_file=str(tmp_path / "ip-blocked-domains.json"),
         resume=False,
     )
 
@@ -96,6 +97,7 @@ def test_full_pipeline_verifies_supplied_addresses_and_guesses_only_when_discard
         concurrency=1,
         delay_seconds=0,
         out_dir=str(tmp_path / "out"),
+        ip_block_file=str(tmp_path / "ip-blocked-domains.json"),
         resume=False,
     )
 
@@ -165,6 +167,7 @@ def test_provided_owner_address_still_detects_catch_all_with_name_guesses(
         concurrency=1,
         delay_seconds=0,
         out_dir=str(tmp_path / "out"),
+        ip_block_file=str(tmp_path / "ip-blocked-domains.json"),
         resume=False,
     )
 

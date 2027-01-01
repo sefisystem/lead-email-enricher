@@ -97,6 +97,7 @@ class Config:
     max_mx_hosts: int = 2
     mx_timeout: float = 5.0
     park_proofpoint: bool = False
+    ip_block_file: str = "results/ip-blocked-domains.json"
 
     # Sessions: process only slice K of N of the ordered domain list per run
     session_index: Optional[int] = None
@@ -187,6 +188,9 @@ class Config:
         cfg.park_proofpoint = _env_bool(
             "ENRICH_PARK_PROOFPOINT", cfg.park_proofpoint
         )
+        cfg.ip_block_file = (
+            os.environ.get("ENRICH_IP_BLOCK_FILE") or cfg.ip_block_file
+        ).strip() or cfg.ip_block_file
         session_env = (os.environ.get("ENRICH_SESSION") or "").strip()
         if session_env:
             cfg.session_index, cfg.session_count = parse_session_spec(session_env)
@@ -320,4 +324,5 @@ class Config:
             "probe_catchall": self.probe_catchall,
             "max_mx_hosts": self.max_mx_hosts,
             "park_proofpoint": self.park_proofpoint,
+            "ip_block_file": self.ip_block_file,
         }

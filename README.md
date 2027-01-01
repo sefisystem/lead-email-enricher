@@ -289,6 +289,8 @@ script as a candidate finder and review its output:
   address. Do not treat those as confirmed owner mailboxes.
 - **Review the raw SMTP evidence** in `attempts`, `smtp_code`, and
   `smtp_message`, and retry `blocked`, `temp_fail`, `timeout`, and `error` rows.
+  Sender-IP reputation blocks are saved as `ip_blocked` and a persistent domain
+  list (see *IP block list*), so they are not retried from the same IP.
 - **Free-provider addresses** are supplied by the lead source, not generated;
   if the supplied address bounces, the tool reports `not_found` and does not
   guess alternatives.
@@ -451,7 +453,7 @@ Key columns:
 
 | Column | Meaning |
 |---|---|
-| `status` | `valid`, `valid_on_catchall`, `catch_all`, `not_found`, `blocked`, `temp_fail`, `timeout`, `no_mx`, `null_mx`, `invalid_lead`, `error`, `dry_run` |
+| `status` | `valid`, `valid_on_catchall`, `catch_all`, `not_found`, `blocked`, `ip_blocked`, `temp_fail`, `timeout`, `no_mx`, `null_mx`, `invalid_lead`, `error`, `dry_run` |
 | `valid_email` | The verified address, when found |
 | `pattern` / `pattern_order` | Which pattern matched (`provided` or one of the eight guesses) |
 | `suggested_email` | Best guess (first pattern) for catch-all leads |
@@ -473,8 +475,8 @@ SMTP reply handling:
 | `250/251/252` | Accepted — candidate is valid |
 | `550/551/553/554` with user-unknown wording | Rejected — mailbox not found |
 | `550 5.4.1 Recipient address rejected: Access denied` (Exchange Online DBEB) | Rejected — unknown recipient, not a sender block |
-| `5xx` with `5.7.x` / policy / blocklist wording | `blocked` — not a missing-mailbox signal |
-| Non-220 greeting banner (e.g. `521 ... no PTR record`, `554 ... AUP#DNS`) | `blocked` — server refused the VPS; reason is kept in `error` |
+| `5xx` with `5.7.x` / policy / blocklist wording | `blocked` — not a missing-mailbox signal; sender-IP reputation blocks become `ip_blocked` and are saved in the IP block list |
+| Non-220 greeting banner (e.g. `521 ... no PTR record`, `554 ... AUP#DNS`) | `blocked` (or `ip_blocked` for the saved IP block list) — server refused the VPS; reason is kept in `error` |
 | `421/450/451/452` | `temp_fail` — greylisting or temporary refusal |
 | timeout / connection failure | `blocked` or `error` — inconclusive |
 
@@ -490,6 +492,25 @@ domain in flight. On the next run:
 - `--resume` requires the state file and a matching input hash.
 - `--no-resume` starts fresh (the old state is overwritten after the first save).
 - `--retry-failed` re-runs `blocked`, `temp_fail`, `timeout`, and `error` leads.
+  Domains in the IP block list stay `ip_blocked` and are skipped.
+
+### IP block list
+
+Sender-IP reputation blocks (Proofpoint Dynamic Reputation, Vade Threat List,
+Spamhaus/Cloudmark/SpamCop wording, MAIL FROM blacklist replies, missing PTR,
+etc.) are saved by domain in `results/ip-blocked-domains.json`
+(`ENRICH_IP_BLOCK_FILE` overrides the path). Rows whose error matches these
+replies are stored as `ip_blocked` and are skipped on resume **and** with
+`--retry-failed`, so the same blocked endpoint is not hammered from a flagged
+IP. Temporary failures (timeouts, network unreachable, DNS errors, relay access
+denied) stay `blocked`/`temp_fail`/`timeout` and are not added to the list.
+Proofpoint MX domains are parked as `ip_blocked` without probing when
+`ENRICH_PARK_PROOFPOINT=1`.
+
+To retry those domains later, rerun from a clean sending IP and either delete
+`results/ip-blocked-domains.json` or remove the domains you want to retry. The
+first new run migrates older `blocked` rows that match IP-block wording into
+the block list.
 
 If you edit the input CSV, its hash changes and the state is treated as stale.
 Use `--no-resume` to start over deliberately.
